@@ -7,8 +7,8 @@ Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-# 单实例: 已经开着一个就不再开第二个(v9 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV9')
+# 单实例: 已经开着一个就不再开第二个(v10 换了新名字, 旧版实例再也挡不住新版)
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV10')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,7 +16,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 9
+$script:appVersion = 10
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -344,7 +344,7 @@ function New-InlineInput([string]$hint) {
     $tb = [Windows.Controls.TextBox]::new()
     $tb.BorderThickness = [Windows.Thickness]::new(0)
     $tb.Background = [Windows.Media.Brushes]::Transparent
-    $tb.FontSize = 13; $tb.Foreground = Brush '#494840'
+    $tb.FontSize = 14; $tb.Foreground = Brush '#494840'
     $tb.ToolTip = $hint
     $wrap.Child = $tb
     return $wrap
@@ -399,7 +399,7 @@ function Toggle-Task($cat, $task) {
 }
 function New-TaskRow($cat, $task) {
     $row = [Windows.Controls.Grid]::new()
-    $row.Margin = [Windows.Thickness]::new(0,3,0,3)
+    $row.Margin = [Windows.Thickness]::new(0,4,0,4)
     $row.Background = [Windows.Media.Brushes]::Transparent
     foreach ($w in @(24, 0, 20)) {
         $cd = [Windows.Controls.ColumnDefinition]::new()
@@ -427,7 +427,7 @@ function New-TaskRow($cat, $task) {
     # 标题(喝水带进度点)
     $titlePanel = [Windows.Controls.StackPanel]::new()
     $titlePanel.Orientation = 'Horizontal'; $titlePanel.VerticalAlignment = 'Center'
-    $titleTb = New-Text ([string]$task.title) 13 '#494840' $false
+    $titleTb = New-Text ([string]$task.title) 14 '#494840' $false
     $titleTb.Cursor = [Windows.Input.Cursors]::Hand; $titleTb.Tag = $pair
     $titleTb.TextTrimming = 'CharacterEllipsis'; $titleTb.MaxWidth = 340
     $titleTb.ToolTip = $(if ($task.note) { [string]$task.note } else { [string]$task.title })
@@ -440,7 +440,7 @@ function New-TaskRow($cat, $task) {
     if ($task.kind -eq 'water') {
         $cnt = [Math]::Min(3, [int]$task.count)
         $dots = ('●' * $cnt) + ('○' * (3 - $cnt))
-        $dotsTb = New-Text $dots 10 '#879D80' $false
+        $dotsTb = New-Text $dots 11 '#879D80' $false
         $dotsTb.Margin = [Windows.Thickness]::new(12,0,0,0)
         $dotsTb.Cursor = [Windows.Input.Cursors]::Hand; $dotsTb.Tag = $pair
         $dotsTb.ToolTip = '点一下记一杯, 点满三杯达标, 再点清零'
@@ -449,7 +449,7 @@ function New-TaskRow($cat, $task) {
     }
     [Windows.Controls.Grid]::SetColumn($titlePanel, 1); [void]$row.Children.Add($titlePanel)
     # 删除 x: 平时很淡, 鼠标移上去才清楚
-    $del = New-Text '×' 11 '#C99496' $false
+    $del = New-Text '×' 12 '#C99496' $false
     $del.Opacity = 0.22; $del.Cursor = [Windows.Input.Cursors]::Hand
     $del.HorizontalAlignment = 'Center'; $del.ToolTip = '删除这条'
     $del.Tag = $pair
@@ -468,7 +468,7 @@ function New-Cell($cat) {
     $cell.Margin = [Windows.Thickness]::new(10,9,10,9)
     if (-not $cat.enabled) {
         # 空格子: 虚线边框, 中间加号和一句话, 点了起名字
-        $cell.MinHeight = 230; $cell.Cursor = [Windows.Input.Cursors]::Hand
+        $cell.MinHeight = 270; $cell.Cursor = [Windows.Input.Cursors]::Hand
         $rect = [Windows.Shapes.Rectangle]::new()
         $rect.Stroke = Brush '#DCD7CA'; $rect.StrokeThickness = 1
         $dash = [Windows.Media.DoubleCollection]::new()
@@ -502,7 +502,7 @@ function New-Cell($cat) {
             $plus = New-CircleBtn '+' 32 '#FCFBF7' '#969388' 18
             $plus.HorizontalAlignment = 'Center'
             [void]$center.Children.Add($plus)
-            $label = New-Text ([string]$cat.placeholder) 11 '#969388' $false
+            $label = New-Text ([string]$cat.placeholder) 12 '#969388' $false
             $label.HorizontalAlignment = 'Center'
             $label.Margin = [Windows.Thickness]::new(0,10,0,0)
             [void]$center.Children.Add($label)
@@ -520,7 +520,7 @@ function New-Cell($cat) {
     $border.BorderBrush = Brush '#E7E3D9'; $border.BorderThickness = [Windows.Thickness]::new(1)
     $border.CornerRadius = [Windows.CornerRadius]::new(14)
     $border.Padding = [Windows.Thickness]::new(20)
-    if ([int]$cat.slot -lt 2) { $border.MinHeight = 350 } else { $border.MinHeight = 230 }
+    if ([int]$cat.slot -lt 2) { $border.MinHeight = 310 } else { $border.MinHeight = 270 }
     $stack = [Windows.Controls.StackPanel]::new()
     $head = [Windows.Controls.Grid]::new()
     $head.Margin = [Windows.Thickness]::new(0,0,0,8)
@@ -529,11 +529,11 @@ function New-Cell($cat) {
     $dot.Background = Brush $script:accentColors[[int]$cat.slot]
     $dot.HorizontalAlignment = 'Left'; $dot.VerticalAlignment = 'Center'
     [void]$head.Children.Add($dot)
-    $titleTb = New-Text ([string]$cat.title) 15 '#494840' $true
+    $titleTb = New-Text ([string]$cat.title) 16 '#494840' $true
     $titleTb.Margin = [Windows.Thickness]::new(16,0,0,0)
     $titleTb.MaxWidth = 340; $titleTb.TextTrimming = 'CharacterEllipsis'
     [void]$head.Children.Add($titleTb)
-    $plus = New-CircleBtn '+' 22 $script:tintColors[[int]$cat.slot] $script:accentColors[[int]$cat.slot] 14
+    $plus = New-CircleBtn '+' 22 $script:tintColors[[int]$cat.slot] $script:accentColors[[int]$cat.slot] 15
     $plus.HorizontalAlignment = 'Right'; $plus.ToolTip = '新增一条'
     $plus.Tag = $cat
     $plus.Add_MouseLeftButtonDown({ param($s,$e)
@@ -573,13 +573,13 @@ function Render-Front {
     $head = [Windows.Controls.Grid]::new()
     $head.Margin = [Windows.Thickness]::new(0,0,0,20)
     $head.Cursor = [Windows.Input.Cursors]::SizeAll
-    $title = New-Text '今天' 23 '#494840' $true
+    $title = New-Text '今天' 24 '#494840' $true
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v9" 11 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v10" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
-    $hideBtn = New-Text '×' 14 '#CFC9BA' $false
+    $hideBtn = New-Text '×' 15 '#CFC9BA' $false
     $hideBtn.Margin = [Windows.Thickness]::new(14,0,0,0)
     $hideBtn.Cursor = [Windows.Input.Cursors]::Hand
     $hideBtn.ToolTip = '收起到托盘'
@@ -635,8 +635,8 @@ function Render-Back {
     $start = $today.AddDays(-29)
     $head = [Windows.Controls.Grid]::new()
     $head.Cursor = [Windows.Input.Cursors]::SizeAll
-    [void]$head.Children.Add((New-Text '近30天' 22 '#494840' $true))
-    $range = New-Text "$($start.Month)月$($start.Day)日 — $($today.Month)月$($today.Day)日 · 每日记录" 11 '#969388' $false
+    [void]$head.Children.Add((New-Text '近30天' 23 '#494840' $true))
+    $range = New-Text "$($start.Month)月$($start.Day)日 — $($today.Month)月$($today.Day)日 · 每日记录" 12 '#969388' $false
     $range.HorizontalAlignment = 'Right'
     [void]$head.Children.Add($range)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
@@ -661,14 +661,14 @@ function Render-Back {
         [void]$legend.Children.Add($swatch)
         $name = [string]$cat.title
         if ([int]$cat.slot -eq 1) { $name = '项目 · 公众号' }
-        $nameTb = New-Text $name 11 '#969388' $false
+        $nameTb = New-Text $name 12 '#969388' $false
         $nameTb.Margin = [Windows.Thickness]::new(0,0,16,0)
         [void]$legend.Children.Add($nameTb)
     }
-    $trendKey = New-Text '— 7日趋势' 11 '#788A78' $false
+    $trendKey = New-Text '— 7日趋势' 12 '#788A78' $false
     $trendKey.Margin = [Windows.Thickness]::new(0,0,16,0)
     [void]$legend.Children.Add($trendKey)
-    [void]$legend.Children.Add((New-Text '柱高 = 那天完成程度' 11 '#B5B2A6' $false))
+    [void]$legend.Children.Add((New-Text '柱高 = 那天完成程度' 12 '#B5B2A6' $false))
     [void]$backPanel.Children.Add($legend)
     # 图表区: 30 根细柱(一天一根, 整合分段) + 7日均线
     $chartW = 952.0; $plotH = 340.0; $barW = 12.0
@@ -759,7 +759,7 @@ function Render-Back {
         $tipBorder.BorderBrush = Brush '#E7E3D9'; $tipBorder.BorderThickness = [Windows.Thickness]::new(1)
         $tipBorder.CornerRadius = [Windows.CornerRadius]::new(8)
         $tipBorder.Padding = [Windows.Thickness]::new(10,7,10,7)
-        $tipTb = New-Text ($tipLines -join "`n") 11 '#494840' $false
+        $tipTb = New-Text ($tipLines -join "`n") 12 '#494840' $false
         $tipBorder.Child = $tipTb
         $hit.ToolTip = $tipBorder
         [Windows.Controls.ToolTipService]::SetInitialShowDelay($hit, 250)
@@ -819,9 +819,9 @@ function Render-Back {
     foreach ($i in @(0, 7, 14, 21, 29)) {
         $day = $start.AddDays($i)
         if ($i -eq 29) {
-            $lb = New-Text '今天' 11 '#879D80' $true
+            $lb = New-Text '今天' 12 '#879D80' $true
         } else {
-            $lb = New-Text "$($day.Month)/$($day.Day)" 10 '#969388' $false
+            $lb = New-Text "$($day.Month)/$($day.Day)" 11 '#969388' $false
         }
         $lb.Width = 60; $lb.TextAlignment = 'Center'
         [Windows.Controls.Canvas]::SetLeft($lb, $pitch * $i + $pitch / 2 - 30)
@@ -830,16 +830,16 @@ function Render-Back {
     }
     [void]$backPanel.Children.Add($labelCanvas)
     if ($recordedDays -lt 3) {
-        $gentle = New-Text '记录正在慢慢积累, 过几天这里会长出趋势线' 11 '#B5B2A6' $false
+        $gentle = New-Text '记录正在慢慢积累, 过几天这里会长出趋势线' 12 '#B5B2A6' $false
         $gentle.HorizontalAlignment = 'Center'
         $gentle.Margin = [Windows.Thickness]::new(0,16,0,0)
         [void]$backPanel.Children.Add($gentle)
     }
     # 页脚
     $footer = [Windows.Controls.Grid]::new()
-    $footer.Margin = [Windows.Thickness]::new(0,200,36,0)
-    [void]$footer.Children.Add((New-Text '慢慢来, 记录本身就是积累' 11 '#969388' $false))
-    $backBtn = New-Text '↩ 返回今天' 11 '#7C7A70' $false
+    $footer.Margin = [Windows.Thickness]::new(0,192,36,0)
+    [void]$footer.Children.Add((New-Text '慢慢来, 记录本身就是积累' 12 '#969388' $false))
+    $backBtn = New-Text '↩ 返回今天' 12 '#7C7A70' $false
     $backBtn.HorizontalAlignment = 'Right'
     $backBtn.Cursor = [Windows.Input.Cursors]::Hand
     $backBtn.Add_MouseLeftButtonDown({ param($s,$e) Flip-Paper })
