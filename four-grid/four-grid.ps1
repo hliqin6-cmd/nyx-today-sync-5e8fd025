@@ -8,7 +8,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV11')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV12')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,7 +16,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 11
+$script:appVersion = 12
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -30,6 +30,11 @@ $script:updateFileUrls = @(
 $script:ieltsPlanUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/ielts.json',
     'https://cdn.jsdelivr.net/gh/hliqin6-cmd/nyx-today-sync-5e8fd025@main/four-grid/ielts.json'
+)
+# 阅读每日邀请: Nyx 每天早上发布 four-grid/reading.json, 写入「日常」格, 只认今天日期
+$script:readingPlanUrls = @(
+    'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/reading.json',
+    'https://cdn.jsdelivr.net/gh/hliqin6-cmd/nyx-today-sync-5e8fd025@main/four-grid/reading.json'
 )
 $script:updatePublicKeyB64 = 'BgIAAAAkAABSU0ExAAgAAAEAAQAjimPNPTuNioIBjwq2TYnlk0Lw+3Icxlj82RbHyv2t8spF+QLTN82NT9dtoCipH0w9qzmfIQ61hIW5i6Xwy3NY8EaKgttaYtfyfof3hAHejrUJ3XDDw91odoqy7N5nLTs5oOZQ8EGQ0TeLa/8C3vMRAKf3Qh6WmsbH8zCTzjYnVu++67Zquc7ZA4Ztxof1GZA660RIt6VNW2tsh52qY7lIvBhDRj1558Bb+WVgRcOqSSXHcAVEWJbCIt6GgMa70yRaeFdPSjXEMrOQyiE71nvUsnEyZmSTefQfPW/IYsM29pwDL5BTcaxXRBNcAsAg9arFM4xPdI8cboneNYyQWNm0'
 $script:loading = $true
@@ -332,15 +337,15 @@ function Try-GitHubUpdate {
         return 'failed'
     }
 }
-function Sync-IeltsPlan {
-    # 拉取今日雅思安排并写入右下格。只认 date=今天的计划; 只替换 ielts- 前缀任务,
+function Sync-RemotePlan([int]$slotNum, [string]$slotTitle, $urls, [string]$prefix, [bool]$insertAtEnd) {
+    # 拉取今日远程安排并写入指定格子。只认 date=今天的计划; 只替换指定前缀任务,
     # 她手动加的任务保留; 同 id 保留已勾状态; 拉取/校验失败静默保留本地, 不弹窗
     try {
-        $slot3 = $script:cats | Where-Object { [int]$_.slot -eq 3 } | Select-Object -First 1
-        if (-not $slot3 -or -not $slot3.enabled -or ([string]$slot3.title).Trim() -ne '雅思学习') { return $false }
+        $slot3 = $script:cats | Where-Object { [int]$_.slot -eq $slotNum } | Select-Object -First 1
+        if (-not $slot3 -or -not $slot3.enabled -or ([string]$slot3.title).Trim() -ne $slotTitle) { return $false }
         $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         $plan = $null
-        foreach ($u in $script:ieltsPlanUrls) {
+        foreach ($u in $urls) {
             try { $plan = [Text.Encoding]::UTF8.GetString((Download-Bytes "$u`?t=$stamp")) | ConvertFrom-Json; break } catch {}
         }
         if ($null -eq $plan -or [string]$plan.date -ne (TodayStr)) { return $false }
@@ -351,13 +356,13 @@ function Sync-IeltsPlan {
             $id = ([string]$rt.id).Trim()
             $title = ([string]$rt.title).Trim()
             $note = ([string]$rt.note).Trim()
-            if ($id -notmatch '^ielts-[A-Za-z0-9-]+$') { return $false }
+            if ($id -notmatch ('^' + $prefix + '-[A-Za-z0-9-]+$')) { return $false }
             if ($title.Length -lt 1 -or $title.Length -gt 60) { return $false }
             if ($note.Length -gt 200) { $note = $note.Substring(0, 200) }
             $clean += [pscustomobject]@{ id = $id; title = $title; note = $note }
         }
         # 与本地远程任务完全一致就不动, 免得每小时重绘
-        $localRemote = @($slot3.tasks | Where-Object { ([string]$_.id) -like 'ielts-*' })
+        $localRemote = @($slot3.tasks | Where-Object { ([string]$_.id) -like ($prefix + '-*') })
         $same = ($localRemote.Count -eq $clean.Count)
         if ($same) {
             for ($i = 0; $i -lt $clean.Count; $i++) {
@@ -370,24 +375,32 @@ function Sync-IeltsPlan {
         $doneById = @{}
         foreach ($t in $slot3.tasks) { $doneById[[string]$t.id] = [bool]$t.done }
         $newTasks = New-Object System.Collections.ArrayList
+        $remoteTasks = @()
         foreach ($rt in $clean) {
             $task = New-TaskObj $rt.title $true 'check' $rt.note
             $task.id = $rt.id
             if ($doneById.ContainsKey($rt.id)) { $task.done = $doneById[$rt.id] }
-            [void]$newTasks.Add($task)
+            $remoteTasks += $task
         }
-        foreach ($t in $slot3.tasks) {
-            if (([string]$t.id) -notlike 'ielts-*') { [void]$newTasks.Add($t) }
+        $manualTasks = @($slot3.tasks | Where-Object { ([string]$_.id) -notlike ($prefix + '-*') })
+        if ($insertAtEnd) {
+            foreach ($t in $manualTasks) { [void]$newTasks.Add($t) }
+            foreach ($t in $remoteTasks) { [void]$newTasks.Add($t) }
+        } else {
+            foreach ($t in $remoteTasks) { [void]$newTasks.Add($t) }
+            foreach ($t in $manualTasks) { [void]$newTasks.Add($t) }
         }
         $slot3.tasks = $newTasks
         Save-All
-        try { if ($null -ne $frontPanel -and -not $script:showingBack) { Render-Front } } catch { Write-ErrorLog 'IeltsPlan-Render' $_ }
+        try { if ($null -ne $frontPanel -and -not $script:showingBack) { Render-Front } } catch { Write-ErrorLog 'RemotePlan-Render' $_ }
         return $true
     } catch {
-        Write-ErrorLog 'IeltsPlan' $_
+        Write-ErrorLog 'RemotePlan' $_
         return $false
     }
 }
+function Sync-IeltsPlan { return (Sync-RemotePlan 3 '雅思学习' $script:ieltsPlanUrls 'ielts' $false) }
+function Sync-ReadingPlan { return (Sync-RemotePlan 0 '日常' $script:readingPlanUrls 'reading' $true) }
 [void](Try-GitHubUpdate)
 
 Load-Data
@@ -396,6 +409,7 @@ Load-Settings
 [void](Process-CrossDay)
 Save-All
 [void](Sync-IeltsPlan)
+[void](Sync-ReadingPlan)
 
 # ---------- 小工具: 造控件 ----------
 function New-Text([string]$text, [double]$size, [string]$color, [bool]$bold) {
@@ -655,7 +669,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v11" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v12" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     $hideBtn = New-Text '×' 15 '#CFC9BA' $false
     $hideBtn.Margin = [Windows.Thickness]::new(14,0,0,0)
@@ -1033,6 +1047,7 @@ $miShow.Add_Click({ Toggle-Tray })
 $miUpdate = $trayMenu.Items.Add('检查更新')
 $miUpdate.Add_Click({
     [void](Sync-IeltsPlan)
+[void](Sync-ReadingPlan)
     $r = Try-GitHubUpdate
     try {
         if ($r -eq 'latest') { $script:tray.ShowBalloonTip(3000, 'Nyx 桌面四宫格', "已经是最新版 v$($script:appVersion)", [System.Windows.Forms.ToolTipIcon]::Info) }
@@ -1061,15 +1076,16 @@ $timer.Add_Tick({
     if ($window.IsVisible) { Send-DesktopLayer }
     if (Process-CrossDay) {
         [void](Sync-IeltsPlan)
+[void](Sync-ReadingPlan)
         try { if ($script:showingBack) { Render-Back } else { Render-Front } } catch { Write-ErrorLog 'CrossDay-Render' $_ }
     }
 })
 $timer.Start()
 
-# 每小时拉一次今日雅思安排(早上计划发布后不用重启就能更新)
+# 每小时拉一次今日雅思/阅读安排(早上计划发布后不用重启就能更新)
 $ieltsTimer = [Windows.Threading.DispatcherTimer]::new()
 $ieltsTimer.Interval = [TimeSpan]::FromHours(1)
-$ieltsTimer.Add_Tick({ [void](Sync-IeltsPlan) })
+$ieltsTimer.Add_Tick({ [void](Sync-IeltsPlan); [void](Sync-ReadingPlan) })
 $ieltsTimer.Start()
 
 # ---------- 初始位置: 桌面右侧, 不挡左边的图标 ----------
