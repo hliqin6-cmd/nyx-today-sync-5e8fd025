@@ -8,7 +8,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV15')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV16')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,7 +16,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 15
+$script:appVersion = 16
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -31,7 +31,7 @@ $script:ieltsPlanUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/ielts.json',
     'https://cdn.jsdelivr.net/gh/hliqin6-cmd/nyx-today-sync-5e8fd025@main/four-grid/ielts.json'
 )
-# 阅读每日邀请: Nyx 每天早上发布 four-grid/reading.json, 写入「日常」格, 只认今天日期
+# 阅读每日邀请: Nyx 每天早上发布 four-grid/reading.json, 写入「学习」格(与雅思同格), 只认今天日期
 $script:readingPlanUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/reading.json',
     'https://cdn.jsdelivr.net/gh/hliqin6-cmd/nyx-today-sync-5e8fd025@main/four-grid/reading.json'
@@ -125,8 +125,8 @@ function Migrate-WinterTasks($cats) {
     $slot2.tasks = $newTasks
 }
 function New-IeltsCat {
-    # 右下格: 雅思学习。远程计划没到时先放兜底任务, 格子不空; id 带 ielts- 前缀, 远程计划来时整体替换
-    $cat = New-CatObj 3 '雅思学习' '' $true
+    # 右下格: 学习(雅思+阅读)。远程计划没到时先放兜底任务, 格子不空; id 带 ielts- 前缀, 远程计划来时整体替换
+    $cat = New-CatObj 3 '学习' '' $true
     $main = New-TaskObj '词汇花园过一关（约5分钟）' $true 'check' '工作台「词汇花园」页签，点当前关卡配对就行。保底版：只配对1组也算，约1分钟。'
     $main.id = 'ielts-default-main'
     [void]$cat.tasks.Add($main)
@@ -191,6 +191,15 @@ function Load-Data {
                 $slot3 = $loaded | Where-Object { [int]$_.slot -eq 3 } | Select-Object -First 1
                 if ($slot3 -and -not $slot3.enabled -and -not ([string]$slot3.title).Trim() -and $slot3.tasks.Count -eq 0) {
                     $loaded[$loaded.IndexOf($slot3)] = New-IeltsCat
+                }
+                # v16: 阅读搬进右下格与雅思同格, 格名改「学习」; 清掉日常格里旧的 reading- 任务
+                $slot3b = $loaded | Where-Object { [int]$_.slot -eq 3 } | Select-Object -First 1
+                if ($slot3b -and ([string]$slot3b.title).Trim() -eq '雅思学习') { $slot3b.title = '学习' }
+                $slot0 = $loaded | Where-Object { [int]$_.slot -eq 0 } | Select-Object -First 1
+                if ($slot0) {
+                    $keep = New-Object System.Collections.ArrayList
+                    foreach ($tk in $slot0.tasks) { if (([string]$tk.id) -notlike 'reading-*') { [void]$keep.Add($tk) } }
+                    $slot0.tasks = $keep
                 }
                 $script:cats = $loaded
                 Migrate-WinterTasks $script:cats
@@ -409,8 +418,8 @@ function Sync-RemotePlan([int]$slotNum, [string]$slotTitle, $urls, [string]$pref
         return $false
     }
 }
-function Sync-IeltsPlan { return (Sync-RemotePlan 3 '雅思学习' $script:ieltsPlanUrls 'ielts' $false) }
-function Sync-ReadingPlan { return (Sync-RemotePlan 0 '日常' $script:readingPlanUrls 'reading' $true) }
+function Sync-IeltsPlan { return (Sync-RemotePlan 3 '学习' $script:ieltsPlanUrls 'ielts' $false) }
+function Sync-ReadingPlan { return (Sync-RemotePlan 3 '学习' $script:readingPlanUrls 'reading' $true) }
 function Sync-BossPlan { return (Sync-RemotePlan 1 '项目' $script:bossPlanUrls 'boss' $true) }
 function Sync-ToutiaoPlan { return (Sync-RemotePlan 1 '项目' $script:toutiaoPlanUrls 'toutiao' $true) }
 [void](Try-GitHubUpdate)
@@ -688,7 +697,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v15" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v16" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     $hideBtn = New-Text '×' 15 '#CFC9BA' $false
     $hideBtn.Margin = [Windows.Thickness]::new(14,0,0,0)
