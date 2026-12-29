@@ -8,7 +8,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV17')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV18')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,7 +16,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 17
+$script:appVersion = 18
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -56,10 +56,10 @@ $script:namingCat = $null
 # 四个格子的趋势图分段颜色: 日常绿 / 项目粉 / 预留两格的柔和色
 $script:slotColors = @('#9CAD91', '#D4A9A5', '#CFC0A4', '#A9B6C4')
 # 正面每格的点缀色与浅底色: 日常鼠尾草绿 / 项目灰粉 / 预留两格柔和色
-$script:accentColors = @('#718A68', '#B77F83', '#9D8964', '#71869E')
-$script:tintColors = @('#E8EEE3', '#F3E7E5', '#F0EBDD', '#E7ECF1')
-$script:borderColors = @('#C8D3C0', '#DEC3C1', '#D9CDB5', '#C4CED9')
-$script:titleColors = @('#536B4C', '#956367', '#796849', '#536A83')
+$script:accentColors = @('#82947C', '#B38C8B', '#A49578', '#8295A5')
+$script:tintColors = @('#FBFAF6', '#FBF9F6', '#FBFAF6', '#FAFAF7')
+$script:borderColors = @('#DCE3D7', '#E6D9D8', '#E5DFD1', '#D9E0E5')
+$script:titleColors = @('#647761', '#987473', '#81745D', '#64798A')
 $script:weekChars = @('日','一','二','三','四','五','六')
 
 function Write-ErrorLog([string]$where, $err) {
@@ -475,7 +475,14 @@ $xaml = @"
         Background="Transparent" Topmost="False" ShowInTaskbar="False"
         ResizeMode="NoResize" Title="Nyx 桌面四宫格" FontFamily="Microsoft YaHei UI">
   <Grid>
-    <Border x:Name="Paper" Background="#F9F8F3" CornerRadius="16" Margin="12" Padding="32" MinHeight="776">
+    <Border x:Name="Paper" CornerRadius="16" Margin="12" Padding="32" MinHeight="776">
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+          <GradientStop Color="#F7F5EF" Offset="0"/>
+          <GradientStop Color="#F3F1E9" Offset="0.55"/>
+          <GradientStop Color="#F1EFE7" Offset="1"/>
+        </LinearGradientBrush>
+      </Border.Background>
       <Border.Effect>
         <DropShadowEffect BlurRadius="24" ShadowDepth="3" Opacity="0.14" Color="#8A8272"/>
       </Border.Effect>
@@ -487,7 +494,7 @@ $xaml = @"
         <StackPanel x:Name="BackPanel" Visibility="Collapsed"/>
       </Grid>
     </Border>
-    <Polygon x:Name="FoldCorner" Points="0,36 36,36 36,0" Fill="#E7E3D9"
+    <Polygon x:Name="FoldCorner" Points="0,36 36,36 36,0" Fill="#E3DED2"
              HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,12"
              Cursor="Hand" ToolTip="翻到近30天"/>
   </Grid>
@@ -642,6 +649,10 @@ function New-Cell($cat) {
     $border.BorderBrush = Brush $script:borderColors[[int]$cat.slot]; $border.BorderThickness = [Windows.Thickness]::new(1)
     $border.CornerRadius = [Windows.CornerRadius]::new(14)
     $border.Padding = [Windows.Thickness]::new(20)
+    $cardShadow = [Windows.Media.Effects.DropShadowEffect]::new()
+    $cardShadow.Color = [Windows.Media.ColorConverter]::ConvertFromString('#766F60')
+    $cardShadow.Opacity = 0.08; $cardShadow.BlurRadius = 16; $cardShadow.ShadowDepth = 3; $cardShadow.Direction = 270
+    $border.Effect = $cardShadow
     if ([int]$cat.slot -lt 2) { $border.MinHeight = 310 } else { $border.MinHeight = 270 }
     $stack = [Windows.Controls.StackPanel]::new()
     $head = [Windows.Controls.Grid]::new()
@@ -699,7 +710,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v17" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v18" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     $hideBtn = New-Text '×' 15 '#CFC9BA' $false
     $hideBtn.Margin = [Windows.Thickness]::new(14,0,0,0)
