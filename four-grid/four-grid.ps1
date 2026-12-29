@@ -8,7 +8,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV18')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV19')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,7 +16,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 18
+$script:appVersion = 19
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -56,10 +56,11 @@ $script:namingCat = $null
 # 四个格子的趋势图分段颜色: 日常绿 / 项目粉 / 预留两格的柔和色
 $script:slotColors = @('#9CAD91', '#D4A9A5', '#CFC0A4', '#A9B6C4')
 # 正面每格的点缀色与浅底色: 日常鼠尾草绿 / 项目灰粉 / 预留两格柔和色
-$script:accentColors = @('#82947C', '#B38C8B', '#A49578', '#8295A5')
-$script:tintColors = @('#FBFAF6', '#FBF9F6', '#FBFAF6', '#FAFAF7')
-$script:borderColors = @('#DCE3D7', '#E6D9D8', '#E5DFD1', '#D9E0E5')
-$script:titleColors = @('#647761', '#987473', '#81745D', '#64798A')
+$script:accentColors = @('#7F9776', '#B98782', '#A58D65', '#7D94A8')
+$script:tintColors = @('#E7EDE2', '#F3E4E1', '#F0E8D8', '#E5EAF0')
+$script:topColors = @('#F4F5EC', '#FAF1EB', '#F9F3E7', '#F3F4F4')
+$script:borderColors = @('#CAD7C3', '#E3C9C4', '#DCD0B7', '#CAD5DF')
+$script:titleColors = @('#5D7658', '#986F6C', '#8E7956', '#667D91')
 $script:weekChars = @('日','一','二','三','四','五','六')
 
 function Write-ErrorLog([string]$where, $err) {
@@ -478,9 +479,9 @@ $xaml = @"
     <Border x:Name="Paper" CornerRadius="16" Margin="12" Padding="32" MinHeight="776">
       <Border.Background>
         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-          <GradientStop Color="#F7F5EF" Offset="0"/>
-          <GradientStop Color="#F3F1E9" Offset="0.55"/>
-          <GradientStop Color="#F1EFE7" Offset="1"/>
+          <GradientStop Color="#F8F1E5" Offset="0"/>
+          <GradientStop Color="#F1EAE2" Offset="0.55"/>
+          <GradientStop Color="#EDEAE4" Offset="1"/>
         </LinearGradientBrush>
       </Border.Background>
       <Border.Effect>
@@ -645,13 +646,18 @@ function New-Cell($cat) {
     }
     # 正常格子
     $border = [Windows.Controls.Border]::new()
-    $border.Background = Brush $script:tintColors[[int]$cat.slot]
+    $cardGrad = [Windows.Media.LinearGradientBrush]::new()
+    $cardGrad.StartPoint = [Windows.Point]::new(0,0); $cardGrad.EndPoint = [Windows.Point]::new(0,1)
+    [void]$cardGrad.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.ColorConverter]::ConvertFromString($script:topColors[[int]$cat.slot]), 0))
+    [void]$cardGrad.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.ColorConverter]::ConvertFromString($script:tintColors[[int]$cat.slot]), 0.35))
+    [void]$cardGrad.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.ColorConverter]::ConvertFromString($script:tintColors[[int]$cat.slot]), 1))
+    $border.Background = $cardGrad
     $border.BorderBrush = Brush $script:borderColors[[int]$cat.slot]; $border.BorderThickness = [Windows.Thickness]::new(1)
     $border.CornerRadius = [Windows.CornerRadius]::new(14)
     $border.Padding = [Windows.Thickness]::new(20)
     $cardShadow = [Windows.Media.Effects.DropShadowEffect]::new()
     $cardShadow.Color = [Windows.Media.ColorConverter]::ConvertFromString('#766F60')
-    $cardShadow.Opacity = 0.08; $cardShadow.BlurRadius = 16; $cardShadow.ShadowDepth = 3; $cardShadow.Direction = 270
+    $cardShadow.Opacity = 0.11; $cardShadow.BlurRadius = 18; $cardShadow.ShadowDepth = 3; $cardShadow.Direction = 270
     $border.Effect = $cardShadow
     if ([int]$cat.slot -lt 2) { $border.MinHeight = 310 } else { $border.MinHeight = 270 }
     $stack = [Windows.Controls.StackPanel]::new()
@@ -710,14 +716,8 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v18" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v19" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
-    $hideBtn = New-Text '×' 15 '#CFC9BA' $false
-    $hideBtn.Margin = [Windows.Thickness]::new(14,0,0,0)
-    $hideBtn.Cursor = [Windows.Input.Cursors]::Hand
-    $hideBtn.ToolTip = '收起到托盘'
-    $hideBtn.Add_MouseLeftButtonDown({ param($s,$e) Hide-ToTray })
-    [void]$right.Children.Add($hideBtn)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
         if ($e.ButtonState -eq 'Pressed' -and $window.IsVisible) {
