@@ -8,7 +8,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV12')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV13')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,7 +16,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 12
+$script:appVersion = 13
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -519,10 +519,15 @@ function New-TaskRow($cat, $task) {
     # 标题(喝水带进度点)
     $titlePanel = [Windows.Controls.StackPanel]::new()
     $titlePanel.Orientation = 'Horizontal'; $titlePanel.VerticalAlignment = 'Center'
-    $titleTb = New-Text ([string]$task.title) 14 '#494840' $false
+    # v13: 周二/周五是水杨酸夜, 「涂大宝」这一行显示成酸夜提示, 涂大宝仍在里面不被顶掉;
+    # 只改显示不改存的标题, 打勾和记录都不受影响, 其他日子照常显示「涂大宝」
+    $displayTitle = [string]$task.title
+    $acidNight = ($displayTitle -eq '涂大宝') -and ((Get-Date).DayOfWeek -in @([DayOfWeek]::Tuesday, [DayOfWeek]::Friday))
+    if ($acidNight) { $displayTitle = '酸夜：擦T区 → 涂大宝' }
+    $titleTb = New-Text $displayTitle 14 '#494840' $false
     $titleTb.Cursor = [Windows.Input.Cursors]::Hand; $titleTb.Tag = $pair
     $titleTb.TextTrimming = 'CharacterEllipsis'; $titleTb.MaxWidth = 340
-    $titleTb.ToolTip = $(if ($task.note) { [string]$task.note } else { [string]$task.title })
+    $titleTb.ToolTip = $(if ($acidNight) { '洁面后水杨酸棉片只擦不敷：额头、鼻子、下巴，再涂大宝按压上脸。脸颊红或刺痛就避开脸颊和鼻翼。' } elseif ($task.note) { [string]$task.note } else { [string]$task.title })
     if ($task.done) {
         $titleTb.Foreground = Brush '#B5B2A6'
         $titleTb.TextDecorations = [Windows.TextDecorations]::Strikethrough
@@ -669,7 +674,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v12" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v13" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     $hideBtn = New-Text '×' 15 '#CFC9BA' $false
     $hideBtn.Margin = [Windows.Thickness]::new(14,0,0,0)
