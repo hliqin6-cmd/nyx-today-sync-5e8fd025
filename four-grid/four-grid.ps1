@@ -8,7 +8,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV13')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV14')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,7 +16,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 13
+$script:appVersion = 14
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -35,6 +35,11 @@ $script:ieltsPlanUrls = @(
 $script:readingPlanUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/reading.json',
     'https://cdn.jsdelivr.net/gh/hliqin6-cmd/nyx-today-sync-5e8fd025@main/four-grid/reading.json'
+)
+# BOSS巡查每日安排: Nyx 每天发布 four-grid/boss.json, 写入「项目」格, 只认今天日期
+$script:bossPlanUrls = @(
+    'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/boss.json',
+    'https://cdn.jsdelivr.net/gh/hliqin6-cmd/nyx-today-sync-5e8fd025@main/four-grid/boss.json'
 )
 $script:updatePublicKeyB64 = 'BgIAAAAkAABSU0ExAAgAAAEAAQAjimPNPTuNioIBjwq2TYnlk0Lw+3Icxlj82RbHyv2t8spF+QLTN82NT9dtoCipH0w9qzmfIQ61hIW5i6Xwy3NY8EaKgttaYtfyfof3hAHejrUJ3XDDw91odoqy7N5nLTs5oOZQ8EGQ0TeLa/8C3vMRAKf3Qh6WmsbH8zCTzjYnVu++67Zquc7ZA4Ztxof1GZA660RIt6VNW2tsh52qY7lIvBhDRj1558Bb+WVgRcOqSSXHcAVEWJbCIt6GgMa70yRaeFdPSjXEMrOQyiE71nvUsnEyZmSTefQfPW/IYsM29pwDL5BTcaxXRBNcAsAg9arFM4xPdI8cboneNYyQWNm0'
 $script:loading = $true
@@ -401,6 +406,7 @@ function Sync-RemotePlan([int]$slotNum, [string]$slotTitle, $urls, [string]$pref
 }
 function Sync-IeltsPlan { return (Sync-RemotePlan 3 '雅思学习' $script:ieltsPlanUrls 'ielts' $false) }
 function Sync-ReadingPlan { return (Sync-RemotePlan 0 '日常' $script:readingPlanUrls 'reading' $true) }
+function Sync-BossPlan { return (Sync-RemotePlan 1 '项目' $script:bossPlanUrls 'boss' $true) }
 [void](Try-GitHubUpdate)
 
 Load-Data
@@ -410,6 +416,7 @@ Load-Settings
 Save-All
 [void](Sync-IeltsPlan)
 [void](Sync-ReadingPlan)
+[void](Sync-BossPlan)
 
 # ---------- 小工具: 造控件 ----------
 function New-Text([string]$text, [double]$size, [string]$color, [bool]$bold) {
@@ -674,7 +681,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v13" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v14" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     $hideBtn = New-Text '×' 15 '#CFC9BA' $false
     $hideBtn.Margin = [Windows.Thickness]::new(14,0,0,0)
@@ -1053,6 +1060,7 @@ $miUpdate = $trayMenu.Items.Add('检查更新')
 $miUpdate.Add_Click({
     [void](Sync-IeltsPlan)
 [void](Sync-ReadingPlan)
+[void](Sync-BossPlan)
     $r = Try-GitHubUpdate
     try {
         if ($r -eq 'latest') { $script:tray.ShowBalloonTip(3000, 'Nyx 桌面四宫格', "已经是最新版 v$($script:appVersion)", [System.Windows.Forms.ToolTipIcon]::Info) }
@@ -1082,6 +1090,7 @@ $timer.Add_Tick({
     if (Process-CrossDay) {
         [void](Sync-IeltsPlan)
 [void](Sync-ReadingPlan)
+[void](Sync-BossPlan)
         try { if ($script:showingBack) { Render-Back } else { Render-Front } } catch { Write-ErrorLog 'CrossDay-Render' $_ }
     }
 })
@@ -1090,7 +1099,8 @@ $timer.Start()
 # 每小时拉一次今日雅思/阅读安排(早上计划发布后不用重启就能更新)
 $ieltsTimer = [Windows.Threading.DispatcherTimer]::new()
 $ieltsTimer.Interval = [TimeSpan]::FromHours(1)
-$ieltsTimer.Add_Tick({ [void](Sync-IeltsPlan); [void](Sync-ReadingPlan) })
+$ieltsTimer.Add_Tick({ [void](Sync-IeltsPlan); [void](Sync-ReadingPlan)
+[void](Sync-BossPlan) })
 $ieltsTimer.Start()
 
 # ---------- 初始位置: 桌面右侧, 不挡左边的图标 ----------
