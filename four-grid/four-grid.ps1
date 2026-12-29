@@ -8,7 +8,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV16')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV17')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,7 +16,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 16
+$script:appVersion = 17
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -56,8 +56,10 @@ $script:namingCat = $null
 # 四个格子的趋势图分段颜色: 日常绿 / 项目粉 / 预留两格的柔和色
 $script:slotColors = @('#9CAD91', '#D4A9A5', '#CFC0A4', '#A9B6C4')
 # 正面每格的点缀色与浅底色: 日常鼠尾草绿 / 项目灰粉 / 预留两格柔和色
-$script:accentColors = @('#879D80', '#C99496', '#B3A284', '#8FA0B3')
-$script:tintColors = @('#F0F3EC', '#F6EEEE', '#F5F1E8', '#EEF1F4')
+$script:accentColors = @('#718A68', '#B77F83', '#9D8964', '#71869E')
+$script:tintColors = @('#E8EEE3', '#F3E7E5', '#F0EBDD', '#E7ECF1')
+$script:borderColors = @('#C8D3C0', '#DEC3C1', '#D9CDB5', '#C4CED9')
+$script:titleColors = @('#536B4C', '#956367', '#796849', '#536A83')
 $script:weekChars = @('日','一','二','三','四','五','六')
 
 function Write-ErrorLog([string]$where, $err) {
@@ -636,8 +638,8 @@ function New-Cell($cat) {
     }
     # 正常格子
     $border = [Windows.Controls.Border]::new()
-    $border.Background = Brush '#FCFBF7'
-    $border.BorderBrush = Brush '#E7E3D9'; $border.BorderThickness = [Windows.Thickness]::new(1)
+    $border.Background = Brush $script:tintColors[[int]$cat.slot]
+    $border.BorderBrush = Brush $script:borderColors[[int]$cat.slot]; $border.BorderThickness = [Windows.Thickness]::new(1)
     $border.CornerRadius = [Windows.CornerRadius]::new(14)
     $border.Padding = [Windows.Thickness]::new(20)
     if ([int]$cat.slot -lt 2) { $border.MinHeight = 310 } else { $border.MinHeight = 270 }
@@ -649,11 +651,11 @@ function New-Cell($cat) {
     $dot.Background = Brush $script:accentColors[[int]$cat.slot]
     $dot.HorizontalAlignment = 'Left'; $dot.VerticalAlignment = 'Center'
     [void]$head.Children.Add($dot)
-    $titleTb = New-Text ([string]$cat.title) 16 '#494840' $true
+    $titleTb = New-Text ([string]$cat.title) 16 $script:titleColors[[int]$cat.slot] $true
     $titleTb.Margin = [Windows.Thickness]::new(16,0,0,0)
     $titleTb.MaxWidth = 340; $titleTb.TextTrimming = 'CharacterEllipsis'
     [void]$head.Children.Add($titleTb)
-    $plus = New-CircleBtn '+' 22 $script:tintColors[[int]$cat.slot] $script:accentColors[[int]$cat.slot] 15
+    $plus = New-CircleBtn '+' 22 '#FCFBF7' $script:accentColors[[int]$cat.slot] 15
     $plus.HorizontalAlignment = 'Right'; $plus.ToolTip = '新增一条'
     $plus.Tag = $cat
     $plus.Add_MouseLeftButtonDown({ param($s,$e)
@@ -697,7 +699,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v16" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v17" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     $hideBtn = New-Text '×' 15 '#CFC9BA' $false
     $hideBtn.Margin = [Windows.Thickness]::new(14,0,0,0)
