@@ -7,8 +7,8 @@ Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-# 单实例: 已经开着一个就不再开第二个(v8 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV8')
+# 单实例: 已经开着一个就不再开第二个(v9 换了新名字, 旧版实例再也挡不住新版)
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV9')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,7 +16,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 8
+$script:appVersion = 9
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -62,13 +62,47 @@ function New-CatObj([int]$slot, [string]$title, [string]$placeholder, [bool]$ena
         tasks = (New-Object System.Collections.ArrayList)
     }
 }
+function New-WinterTasks([bool]$done) {
+    # B 冬天版抗阻四件套: 全程站着或在床上, 不趴冷地板, 不用器材, 约8分钟
+    $items = @(
+        (New-TaskObj 'B1 墙面推撑 8次×2组' $true 'choiceB' '双手扶墙与肩同宽，身体成斜线，推时感受腋下侧面发力，不耸肩不夹背；太轻松就脚往后挪一点。'),
+        (New-TaskObj 'B2 坐床沿起立 8次×2组' $true 'choiceB' '坐在床沿脚踩稳，站起时臀部发力，坐下放慢；膝盖不适就减小幅度、手扶床沿借力。'),
+        (New-TaskObj 'B3 床上臀桥 10次×2组' $true 'choiceB' '躺床上屈膝，臀部发力抬起停1秒再放下，不用腰硬顶。'),
+        (New-TaskObj 'B4 扶墙提踵 12次×2组' $true 'choiceB' '扶墙站稳，脚跟抬起停1秒慢慢落下，穿袜子别光脚踩瓷砖。')
+    )
+    foreach ($t in $items) { $t.done = $done }
+    return $items
+}
 function New-FitnessCat {
-    # 左下格: 热身必做, A/B 二选一(趋势图里只算一件, 不重复扣分)
+    # 左下格: 热身必做, A/B 二选一(趋势图里只算一件, 不重复扣分; B 拆成四件, 做几件算几分之几)
     $cat = New-CatObj 2 '体态健身（二选一）' '' $true
     [void]$cat.tasks.Add((New-TaskObj '热身：原地踏步摆臂1分钟' $true 'check' '身体冰凉时先热身；穿袜子，别光脚踩瓷砖。'))
     [void]$cat.tasks.Add((New-TaskObj 'A 欧阳春晓翼状肩胛8分钟' $true 'choice' '欧阳春晓《8min拯救翼状肩胛》BV1tt421u7QW。趴地/跪地垫厚毛巾；脖子抢力或肩前夹疼就缩小幅度，不夹背硬跟。'))
-    [void]$cat.tasks.Add((New-TaskObj 'B 冬天版：推撑·起立·臀桥·提踵' $true 'choice' '墙面推撑10次×2组；坐床沿起立8-10次×2组；床上臀桥12次×2组；扶墙提踵15次×2组。全程站着或在床上，不趴冷地板。'))
+    foreach ($t in (New-WinterTasks $false)) { [void]$cat.tasks.Add($t) }
     return $cat
+}
+function Migrate-WinterTasks($cats) {
+    # v9: 左下格旧的单条 B 冬天版原地换成 B1-B4; 旧 B 今天已勾就四件全勾。其他格子/她加的任务不动
+    $slot2 = $cats | Where-Object { [int]$_.slot -eq 2 } | Select-Object -First 1
+    if (-not $slot2) { return }
+    $oldIdx = -1; $oldDone = $false; $hasNew = $false
+    for ($i = 0; $i -lt $slot2.tasks.Count; $i++) {
+        $title = [string]$slot2.tasks[$i].title
+        if ($title -eq 'B 冬天版：推撑·起立·臀桥·提踵') { $oldIdx = $i; $oldDone = [bool]$slot2.tasks[$i].done }
+        if ($title -like 'B[1-4] *') { $hasNew = $true }
+    }
+    if ($oldIdx -lt 0) { return }
+    $newTasks = New-Object System.Collections.ArrayList
+    for ($i = 0; $i -lt $slot2.tasks.Count; $i++) {
+        if ($i -eq $oldIdx) {
+            if (-not $hasNew) {
+                foreach ($t in (New-WinterTasks $oldDone)) { [void]$newTasks.Add($t) }
+            }
+            continue
+        }
+        [void]$newTasks.Add($slot2.tasks[$i])
+    }
+    $slot2.tasks = $newTasks
 }
 function New-DefaultCats {
     $cats = New-Object System.Collections.ArrayList
@@ -123,6 +157,7 @@ function Load-Data {
                     $loaded[$loaded.IndexOf($slot2)] = New-FitnessCat
                 }
                 $script:cats = $loaded
+                Migrate-WinterTasks $script:cats
             }
         } catch { $script:cats = New-DefaultCats; $script:dataDate = TodayStr }
     }
@@ -160,19 +195,22 @@ function Get-CatScore($cat) {
     # 返回 planned(计划件数) 和 score(完成折算件数, 喝水按 count/3)
     $planned = 0; $score = 0.0
     if ($cat.enabled) {
-        $choicePlanned = $false; $choiceDone = $false
+        $choicePlanned = $false; $aDone = $false; $bTotal = 0; $bDone = 0
         foreach ($t in $cat.tasks) {
-            if ($t.kind -eq 'choice') {
-                # A/B 二选一: 整组只算一件, 做完任意一个就算完成
+            if ($t.kind -eq 'choice' -or $t.kind -eq 'choiceB') {
+                # A/B 二选一: 整组只算一件; A 做完算满, B 四件做几件算几分之几, 取高者不叠加
                 if (-not $choicePlanned) { $planned++; $choicePlanned = $true }
-                if ($t.done) { $choiceDone = $true }
+                if ($t.kind -eq 'choice') { if ($t.done) { $aDone = $true } }
+                else { $bTotal++; if ($t.done) { $bDone++ } }
                 continue
             }
             $planned++
             if ($t.kind -eq 'water') { $score += ([Math]::Min(3, [int]$t.count) / 3.0) }
             elseif ($t.done) { $score += 1.0 }
         }
-        if ($choiceDone) { $score += 1.0 }
+        $bFrac = 0.0
+        if ($bTotal -gt 0) { $bFrac = $bDone / [double]$bTotal }
+        $score += [Math]::Max($(if ($aDone) { 1.0 } else { 0.0 }), $bFrac)
     }
     [pscustomobject]@{ planned = $planned; score = [Math]::Round($score, 3) }
 }
@@ -539,7 +577,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v8" 11 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v9" 11 '#969388' $false
     [void]$right.Children.Add($dateTb)
     $hideBtn = New-Text '×' 14 '#CFC9BA' $false
     $hideBtn.Margin = [Windows.Thickness]::new(14,0,0,0)
