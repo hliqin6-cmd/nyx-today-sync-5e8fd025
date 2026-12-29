@@ -1,0 +1,970 @@
+﻿# Nyx 桌面四宫格 - 一张白纸贴在桌面右侧, 正面四格, 背面近30天趋势
+# 数据只存在本机: data.json / history.json / settings.json
+# 运行: powershell -STA -ExecutionPolicy Bypass -File four-grid.ps1
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+# 单实例: 已经开着一个就不再开第二个(v8 换了新名字, 旧版实例再也挡不住新版)
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV8')
+if (-not $script:mutex.WaitOne(0)) { exit }
+
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$dataPath = Join-Path $scriptDir 'data.json'
+$historyPath = Join-Path $scriptDir 'history.json'
+$settingsPath = Join-Path $scriptDir 'settings.json'
+$errorLogPath = Join-Path $scriptDir 'error.log'
+$script:appVersion = 8
+# GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
+$script:updateManifestUrls = @(
+    'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
+    'https://cdn.jsdelivr.net/gh/hliqin6-cmd/nyx-today-sync-5e8fd025@main/four-grid/update.json'
+)
+$script:updateFileUrls = @(
+    'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/four-grid.ps1',
+    'https://cdn.jsdelivr.net/gh/hliqin6-cmd/nyx-today-sync-5e8fd025@main/four-grid/four-grid.ps1'
+)
+$script:updatePublicKeyB64 = 'BgIAAAAkAABSU0ExAAgAAAEAAQAjimPNPTuNioIBjwq2TYnlk0Lw+3Icxlj82RbHyv2t8spF+QLTN82NT9dtoCipH0w9qzmfIQ61hIW5i6Xwy3NY8EaKgttaYtfyfof3hAHejrUJ3XDDw91odoqy7N5nLTs5oOZQ8EGQ0TeLa/8C3vMRAKf3Qh6WmsbH8zCTzjYnVu++67Zquc7ZA4Ztxof1GZA660RIt6VNW2tsh52qY7lIvBhDRj1558Bb+WVgRcOqSSXHcAVEWJbCIt6GgMa70yRaeFdPSjXEMrOQyiE71nvUsnEyZmSTefQfPW/IYsM29pwDL5BTcaxXRBNcAsAg9arFM4xPdI8cboneNYyQWNm0'
+$script:loading = $true
+$script:reallyExit = $false
+$script:showingBack = $false
+$script:flipping = $false
+$script:addingCat = $null
+$script:namingCat = $null
+# 四个格子的趋势图分段颜色: 日常绿 / 项目粉 / 预留两格的柔和色
+$script:slotColors = @('#9CAD91', '#D4A9A5', '#CFC0A4', '#A9B6C4')
+# 正面每格的点缀色与浅底色: 日常鼠尾草绿 / 项目灰粉 / 预留两格柔和色
+$script:accentColors = @('#879D80', '#C99496', '#B3A284', '#8FA0B3')
+$script:tintColors = @('#F0F3EC', '#F6EEEE', '#F5F1E8', '#EEF1F4')
+$script:weekChars = @('日','一','二','三','四','五','六')
+
+function Write-ErrorLog([string]$where, $err) {
+    try {
+        $line = "{0} [{1}] {2}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $where, ($err | Out-String).Trim()
+        Add-Content -Path $errorLogPath -Value $line -Encoding UTF8
+    } catch {}
+}
+function Brush([string]$hex) { [Windows.Media.BrushConverter]::new().ConvertFromString($hex) }
+function TodayStr { (Get-Date).ToString('yyyy-MM-dd') }
+
+# ---------- 数据 ----------
+function New-TaskObj([string]$title, [bool]$recurring, [string]$kind, [string]$note = '') {
+    [pscustomobject]@{
+        id = [Guid]::NewGuid().ToString('N').Substring(0,8)
+        title = $title; done = $false; recurring = $recurring; kind = $kind; count = 0; note = $note
+    }
+}
+function New-CatObj([int]$slot, [string]$title, [string]$placeholder, [bool]$enabled) {
+    [pscustomobject]@{
+        slot = $slot; title = $title; placeholder = $placeholder; enabled = $enabled
+        tasks = (New-Object System.Collections.ArrayList)
+    }
+}
+function New-FitnessCat {
+    # 左下格: 热身必做, A/B 二选一(趋势图里只算一件, 不重复扣分)
+    $cat = New-CatObj 2 '体态健身（二选一）' '' $true
+    [void]$cat.tasks.Add((New-TaskObj '热身：原地踏步摆臂1分钟' $true 'check' '身体冰凉时先热身；穿袜子，别光脚踩瓷砖。'))
+    [void]$cat.tasks.Add((New-TaskObj 'A 欧阳春晓翼状肩胛8分钟' $true 'choice' '欧阳春晓《8min拯救翼状肩胛》BV1tt421u7QW。趴地/跪地垫厚毛巾；脖子抢力或肩前夹疼就缩小幅度，不夹背硬跟。'))
+    [void]$cat.tasks.Add((New-TaskObj 'B 冬天版：推撑·起立·臀桥·提踵' $true 'choice' '墙面推撑10次×2组；坐床沿起立8-10次×2组；床上臀桥12次×2组；扶墙提踵15次×2组。全程站着或在床上，不趴冷地板。'))
+    return $cat
+}
+function New-DefaultCats {
+    $cats = New-Object System.Collections.ArrayList
+    $daily = New-CatObj 0 '日常' '' $true
+    [void]$daily.tasks.Add((New-TaskObj '喝水 1500ml' $true 'water'))
+    [void]$daily.tasks.Add((New-TaskObj '涂大宝' $true 'check'))
+    [void]$daily.tasks.Add((New-TaskObj '晚上喝镁' $true 'check'))
+    [void]$cats.Add($daily)
+    $project = New-CatObj 1 '项目' '' $true
+    [void]$project.tasks.Add((New-TaskObj '公众号' $true 'check'))
+    [void]$cats.Add($project)
+    [void]$cats.Add((New-FitnessCat))
+    [void]$cats.Add((New-CatObj 3 '' '留给以后想做的事' $false))
+    return $cats
+}
+function Save-Data {
+    $catArr = @()
+    foreach ($cat in $script:cats) {
+        $catArr += [ordered]@{
+            slot = [int]$cat.slot; title = [string]$cat.title
+            placeholder = [string]$cat.placeholder; enabled = [bool]$cat.enabled
+            tasks = @($cat.tasks)
+        }
+    }
+    $out = [ordered]@{ date = $script:dataDate; categories = $catArr }
+    $out | ConvertTo-Json -Depth 6 | Set-Content -Path $dataPath -Encoding UTF8
+}
+function Load-Data {
+    $script:cats = New-DefaultCats
+    $script:dataDate = TodayStr
+    if (Test-Path $dataPath) {
+        try {
+            $raw = Get-Content $dataPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($raw.date) { $script:dataDate = [string]$raw.date }
+            $loaded = New-Object System.Collections.ArrayList
+            foreach ($rc in @($raw.categories)) {
+                $cat = New-CatObj ([int]$rc.slot) ([string]$rc.title) ([string]$rc.placeholder) ([bool]$rc.enabled)
+                foreach ($rt in @($rc.tasks)) {
+                    $t = New-TaskObj ([string]$rt.title) ([bool]$rt.recurring) ([string]$rt.kind)
+                    if ($rt.id) { $t.id = [string]$rt.id }
+                    $t.done = [bool]$rt.done
+                    if ($null -ne $rt.count) { $t.count = [int]$rt.count }
+                    if ($rt.note) { $t.note = [string]$rt.note }
+                    [void]$cat.tasks.Add($t)
+                }
+                [void]$loaded.Add($cat)
+            }
+            if ($loaded.Count -eq 4) {
+                # v8: 只填仍空着的左下格; 她已命名或加过任务就不动她的数据
+                $slot2 = $loaded | Where-Object { [int]$_.slot -eq 2 } | Select-Object -First 1
+                if ($slot2 -and -not $slot2.enabled -and -not ([string]$slot2.title).Trim() -and $slot2.tasks.Count -eq 0) {
+                    $loaded[$loaded.IndexOf($slot2)] = New-FitnessCat
+                }
+                $script:cats = $loaded
+            }
+        } catch { $script:cats = New-DefaultCats; $script:dataDate = TodayStr }
+    }
+}
+function Load-History {
+    $script:history = @{}
+    if (Test-Path $historyPath) {
+        try {
+            $raw = Get-Content $historyPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($raw.days) {
+                foreach ($prop in $raw.days.PSObject.Properties) {
+                    $catArr = @()
+                    foreach ($rc in @($prop.Value.cats)) {
+                        $catArr += [pscustomobject]@{ planned = [int]$rc.planned; score = [double]$rc.score }
+                    }
+                    $script:history[$prop.Name] = $catArr
+                }
+            }
+        } catch { $script:history = @{} }
+    }
+}
+function Save-History {
+    # 只保留最近 90 天, 够月视图慢慢长满, 文件也不会无限变大
+    $cutoff = (Get-Date).Date.AddDays(-90).ToString('yyyy-MM-dd')
+    foreach ($k in @($script:history.Keys)) {
+        if ($k -lt $cutoff) { $script:history.Remove($k) }
+    }
+    $days = [ordered]@{}
+    foreach ($k in ($script:history.Keys | Sort-Object)) {
+        $days[$k] = [ordered]@{ cats = @($script:history[$k]) }
+    }
+    [ordered]@{ days = $days } | ConvertTo-Json -Depth 6 | Set-Content -Path $historyPath -Encoding UTF8
+}
+function Get-CatScore($cat) {
+    # 返回 planned(计划件数) 和 score(完成折算件数, 喝水按 count/3)
+    $planned = 0; $score = 0.0
+    if ($cat.enabled) {
+        $choicePlanned = $false; $choiceDone = $false
+        foreach ($t in $cat.tasks) {
+            if ($t.kind -eq 'choice') {
+                # A/B 二选一: 整组只算一件, 做完任意一个就算完成
+                if (-not $choicePlanned) { $planned++; $choicePlanned = $true }
+                if ($t.done) { $choiceDone = $true }
+                continue
+            }
+            $planned++
+            if ($t.kind -eq 'water') { $score += ([Math]::Min(3, [int]$t.count) / 3.0) }
+            elseif ($t.done) { $score += 1.0 }
+        }
+        if ($choiceDone) { $score += 1.0 }
+    }
+    [pscustomobject]@{ planned = $planned; score = [Math]::Round($score, 3) }
+}
+function Update-TodaySnapshot {
+    $catArr = @()
+    foreach ($cat in $script:cats) { $catArr += (Get-CatScore $cat) }
+    $script:history[(TodayStr)] = $catArr
+    Save-History
+}
+function Save-All {
+    Save-Data
+    Update-TodaySnapshot
+}
+function Process-CrossDay {
+    # 跨天: 每天都有的任务重置; 一次性任务做完的清掉, 没做完的留到今天
+    if ($script:dataDate -eq (TodayStr)) { return $false }
+    foreach ($cat in $script:cats) {
+        $keep = New-Object System.Collections.ArrayList
+        foreach ($t in $cat.tasks) {
+            if ($t.recurring) {
+                $t.done = $false; $t.count = 0
+                [void]$keep.Add($t)
+            } elseif (-not $t.done) {
+                [void]$keep.Add($t)
+            }
+        }
+        $cat.tasks = $keep
+    }
+    $script:dataDate = TodayStr
+    Save-All
+    return $true
+}
+function Load-Settings {
+    $script:settings = [pscustomobject]@{ left = -1; top = -1; version = 0 }
+    if (Test-Path $settingsPath) {
+        try {
+            $raw = Get-Content $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -ne $raw.left) { $script:settings.left = [double]$raw.left }
+            if ($null -ne $raw.top) { $script:settings.top = [double]$raw.top }
+            if ($null -ne $raw.version) { $script:settings.version = [int]$raw.version }
+        } catch {}
+    }
+}
+function Save-Settings {
+    if ($script:loading -or $null -eq $script:window) { return }
+    $script:settings.left = [Math]::Round($script:window.Left)
+    $script:settings.top = [Math]::Round($script:window.Top)
+    $script:settings.version = 8
+    $script:settings | ConvertTo-Json | Set-Content -Path $settingsPath -Encoding UTF8
+}
+
+function Download-Bytes([string]$url) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $req = [Net.HttpWebRequest]::Create($url)
+    $req.UserAgent = 'NyxDesktopFourGrid'
+    $req.Timeout = 6000; $req.ReadWriteTimeout = 6000
+    $resp = $req.GetResponse()
+    try {
+        $ms = New-Object IO.MemoryStream
+        $resp.GetResponseStream().CopyTo($ms)
+        return $ms.ToArray()
+    } finally { $resp.Close() }
+}
+function Try-GitHubUpdate {
+    # 返回 latest / failed; 有新版且验签通过时替换程序并自动重启(不返回)
+    try {
+        $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $manifest = $null
+        foreach ($u in $script:updateManifestUrls) {
+            try { $manifest = [Text.Encoding]::UTF8.GetString((Download-Bytes "$u`?t=$stamp")) | ConvertFrom-Json; break } catch {}
+        }
+        if ($null -eq $manifest) { return 'failed' }
+        $newVersion = [int]$manifest.version
+        if ($newVersion -le $script:appVersion) { return 'latest' }
+        $bytes = $null
+        foreach ($u in $script:updateFileUrls) {
+            try { $bytes = Download-Bytes "$u`?t=$stamp"; break } catch {}
+        }
+        if ($null -eq $bytes -or $bytes.Length -lt 10000 -or $bytes.Length -gt 500000) { return 'failed' }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $hash = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()
+        if ($hash -ne ([string]$manifest.sha256).ToLowerInvariant()) { return 'failed' }
+        $rsa = [Security.Cryptography.RSACryptoServiceProvider]::new()
+        $rsa.ImportCspBlob([Convert]::FromBase64String($script:updatePublicKeyB64))
+        $sigOk = $rsa.VerifyData($bytes, [Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'), [Convert]::FromBase64String([string]$manifest.signature))
+        if (-not $sigOk) { return 'failed' }
+        $text = [Text.Encoding]::UTF8.GetString($bytes)
+        if ($text -notlike "*NyxDesktopFourGridSingleInstanceV$newVersion*") { return 'failed' }
+        $selfPath = Join-Path $scriptDir 'four-grid.ps1'
+        Copy-Item $selfPath (Join-Path $scriptDir 'four-grid.ps1.bak') -Force
+        $tmpPath = Join-Path $scriptDir 'four-grid.ps1.update'
+        [IO.File]::WriteAllBytes($tmpPath, $bytes)
+        Move-Item $tmpPath $selfPath -Force
+        Start-Process 'powershell.exe' -ArgumentList @('-STA','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File', $selfPath)
+        exit
+    } catch {
+        Write-ErrorLog 'GitHubUpdate' $_
+        return 'failed'
+    }
+}
+[void](Try-GitHubUpdate)
+
+Load-Data
+Load-History
+Load-Settings
+[void](Process-CrossDay)
+Save-All
+
+# ---------- 小工具: 造控件 ----------
+function New-Text([string]$text, [double]$size, [string]$color, [bool]$bold) {
+    $tb = [Windows.Controls.TextBlock]::new()
+    $tb.Text = $text; $tb.FontSize = $size; $tb.Foreground = Brush $color
+    if ($bold) { $tb.FontWeight = 'SemiBold' }
+    $tb.VerticalAlignment = 'Center'
+    return $tb
+}
+function New-CircleBtn([string]$glyph, [double]$diameter, [string]$bg, [string]$fg, [double]$fontSize) {
+    $b = [Windows.Controls.Border]::new()
+    $b.Width = $diameter; $b.Height = $diameter
+    $b.CornerRadius = [Windows.CornerRadius]::new($diameter / 2)
+    $b.Background = Brush $bg; $b.Cursor = [Windows.Input.Cursors]::Hand
+    $tb = New-Text $glyph $fontSize $fg $false
+    $tb.HorizontalAlignment = 'Center'; $tb.VerticalAlignment = 'Center'
+    $b.Child = $tb
+    return $b
+}
+function New-InlineInput([string]$hint) {
+    $wrap = [Windows.Controls.Border]::new()
+    $wrap.BorderBrush = Brush '#DCD7CA'; $wrap.BorderThickness = [Windows.Thickness]::new(0,0,0,1)
+    $wrap.Padding = [Windows.Thickness]::new(2,2,2,3)
+    $tb = [Windows.Controls.TextBox]::new()
+    $tb.BorderThickness = [Windows.Thickness]::new(0)
+    $tb.Background = [Windows.Media.Brushes]::Transparent
+    $tb.FontSize = 13; $tb.Foreground = Brush '#494840'
+    $tb.ToolTip = $hint
+    $wrap.Child = $tb
+    return $wrap
+}
+
+# ---------- 窗口骨架 ----------
+$xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="1040" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True"
+        Background="Transparent" Topmost="False" ShowInTaskbar="False"
+        ResizeMode="NoResize" Title="Nyx 桌面四宫格" FontFamily="Microsoft YaHei UI">
+  <Grid>
+    <Border x:Name="Paper" Background="#F9F8F3" CornerRadius="16" Margin="12" Padding="32" MinHeight="776">
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="24" ShadowDepth="3" Opacity="0.14" Color="#8A8272"/>
+      </Border.Effect>
+      <Border.RenderTransform>
+        <ScaleTransform x:Name="PaperScale" ScaleX="1" ScaleY="1"/>
+      </Border.RenderTransform>
+      <Grid>
+        <StackPanel x:Name="FrontPanel"/>
+        <StackPanel x:Name="BackPanel" Visibility="Collapsed"/>
+      </Grid>
+    </Border>
+    <Polygon x:Name="FoldCorner" Points="0,36 36,36 36,0" Fill="#E7E3D9"
+             HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,12"
+             Cursor="Hand" ToolTip="翻到近30天"/>
+  </Grid>
+</Window>
+"@
+$reader = [System.Xml.XmlReader]::Create([System.IO.StringReader]::new($xaml))
+$script:window = [Windows.Markup.XamlReader]::Load($reader)
+$window = $script:window
+$paper = $window.FindName('Paper')
+$paperScale = $window.FindName('PaperScale')
+$paper.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5)
+$frontPanel = $window.FindName('FrontPanel')
+$backPanel = $window.FindName('BackPanel')
+$foldCorner = $window.FindName('FoldCorner')
+
+# ---------- 正面 ----------
+function Toggle-Task($cat, $task) {
+    if ($task.kind -eq 'water') {
+        $task.count = ([int]$task.count + 1) % 4
+        $task.done = ([int]$task.count -ge 3)
+    } else {
+        $task.done = -not [bool]$task.done
+    }
+    Save-All
+    Render-Front
+}
+function New-TaskRow($cat, $task) {
+    $row = [Windows.Controls.Grid]::new()
+    $row.Margin = [Windows.Thickness]::new(0,3,0,3)
+    $row.Background = [Windows.Media.Brushes]::Transparent
+    foreach ($w in @(24, 0, 20)) {
+        $cd = [Windows.Controls.ColumnDefinition]::new()
+        if ($w -eq 0) { $cd.Width = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star) }
+        else { $cd.Width = [Windows.GridLength]::new($w) }
+        [void]$row.ColumnDefinitions.Add($cd)
+    }
+    $pair = [pscustomobject]@{ cat = $cat; task = $task }
+    # 勾选框
+    $box = [Windows.Controls.Border]::new()
+    $box.Width = 14; $box.Height = 14; $box.CornerRadius = [Windows.CornerRadius]::new(5)
+    $box.Cursor = [Windows.Input.Cursors]::Hand; $box.Tag = $pair
+    $box.VerticalAlignment = 'Center'; $box.HorizontalAlignment = 'Left'
+    if ($task.done) {
+        $box.Background = Brush '#A5B49B'; $box.BorderThickness = [Windows.Thickness]::new(0)
+        $mark = New-Text '✓' 10 '#FFFFFF' $true
+        $mark.HorizontalAlignment = 'Center'
+        $box.Child = $mark
+    } else {
+        $box.Background = [Windows.Media.Brushes]::Transparent
+        $box.BorderBrush = Brush '#CBD3C2'; $box.BorderThickness = [Windows.Thickness]::new(1.5)
+    }
+    $box.Add_MouseLeftButtonDown({ param($s,$e) Toggle-Task $s.Tag.cat $s.Tag.task })
+    [Windows.Controls.Grid]::SetColumn($box, 0); [void]$row.Children.Add($box)
+    # 标题(喝水带进度点)
+    $titlePanel = [Windows.Controls.StackPanel]::new()
+    $titlePanel.Orientation = 'Horizontal'; $titlePanel.VerticalAlignment = 'Center'
+    $titleTb = New-Text ([string]$task.title) 13 '#494840' $false
+    $titleTb.Cursor = [Windows.Input.Cursors]::Hand; $titleTb.Tag = $pair
+    $titleTb.TextTrimming = 'CharacterEllipsis'; $titleTb.MaxWidth = 340
+    $titleTb.ToolTip = $(if ($task.note) { [string]$task.note } else { [string]$task.title })
+    if ($task.done) {
+        $titleTb.Foreground = Brush '#B5B2A6'
+        $titleTb.TextDecorations = [Windows.TextDecorations]::Strikethrough
+    }
+    $titleTb.Add_MouseLeftButtonDown({ param($s,$e) Toggle-Task $s.Tag.cat $s.Tag.task })
+    [void]$titlePanel.Children.Add($titleTb)
+    if ($task.kind -eq 'water') {
+        $cnt = [Math]::Min(3, [int]$task.count)
+        $dots = ('●' * $cnt) + ('○' * (3 - $cnt))
+        $dotsTb = New-Text $dots 10 '#879D80' $false
+        $dotsTb.Margin = [Windows.Thickness]::new(12,0,0,0)
+        $dotsTb.Cursor = [Windows.Input.Cursors]::Hand; $dotsTb.Tag = $pair
+        $dotsTb.ToolTip = '点一下记一杯, 点满三杯达标, 再点清零'
+        $dotsTb.Add_MouseLeftButtonDown({ param($s,$e) Toggle-Task $s.Tag.cat $s.Tag.task })
+        [void]$titlePanel.Children.Add($dotsTb)
+    }
+    [Windows.Controls.Grid]::SetColumn($titlePanel, 1); [void]$row.Children.Add($titlePanel)
+    # 删除 x: 平时很淡, 鼠标移上去才清楚
+    $del = New-Text '×' 11 '#C99496' $false
+    $del.Opacity = 0.22; $del.Cursor = [Windows.Input.Cursors]::Hand
+    $del.HorizontalAlignment = 'Center'; $del.ToolTip = '删除这条'
+    $del.Tag = $pair
+    $del.Add_MouseLeftButtonDown({ param($s,$e)
+        [void]$s.Tag.cat.tasks.Remove($s.Tag.task)
+        Save-All; Render-Front
+    })
+    [Windows.Controls.Grid]::SetColumn($del, 2); [void]$row.Children.Add($del)
+    $row.Tag = $del
+    $row.Add_MouseEnter({ param($s,$e) $s.Tag.Opacity = 0.95 })
+    $row.Add_MouseLeave({ param($s,$e) $s.Tag.Opacity = 0.22 })
+    return $row
+}
+function New-Cell($cat) {
+    $cell = [Windows.Controls.Grid]::new()
+    $cell.Margin = [Windows.Thickness]::new(10,9,10,9)
+    if (-not $cat.enabled) {
+        # 空格子: 虚线边框, 中间加号和一句话, 点了起名字
+        $cell.MinHeight = 230; $cell.Cursor = [Windows.Input.Cursors]::Hand
+        $rect = [Windows.Shapes.Rectangle]::new()
+        $rect.Stroke = Brush '#DCD7CA'; $rect.StrokeThickness = 1
+        $dash = [Windows.Media.DoubleCollection]::new()
+        [void]$dash.Add(4.0); [void]$dash.Add(4.0)
+        $rect.StrokeDashArray = $dash
+        $rect.RadiusX = 14; $rect.RadiusY = 14
+        $rect.Fill = Brush '#F7F5EF'
+        [void]$cell.Children.Add($rect)
+        if ($script:namingCat -eq $cat) {
+            $inputWrap = New-InlineInput '输入分类名, 回车确定, Esc 取消'
+            $inputWrap.Width = 260
+            $inputWrap.HorizontalAlignment = 'Center'; $inputWrap.VerticalAlignment = 'Center'
+            $tb = $inputWrap.Child; $tb.Tag = $cat; $tb.TextAlignment = 'Center'
+            $tb.Add_KeyDown({ param($s,$e)
+                if ($e.Key -eq 'Return') {
+                    $name = $s.Text.Trim()
+                    if ($name) {
+                        $s.Tag.title = $name; $s.Tag.enabled = $true
+                        $script:namingCat = $null; Save-All; Render-Front
+                    }
+                    $e.Handled = $true
+                } elseif ($e.Key -eq 'Escape') {
+                    $script:namingCat = $null; Render-Front; $e.Handled = $true
+                }
+            })
+            $tb.Add_Loaded({ param($s,$e) [void]$s.Focus() })
+            [void]$cell.Children.Add($inputWrap)
+        } else {
+            $center = [Windows.Controls.StackPanel]::new()
+            $center.HorizontalAlignment = 'Center'; $center.VerticalAlignment = 'Center'
+            $plus = New-CircleBtn '+' 32 '#FCFBF7' '#969388' 18
+            $plus.HorizontalAlignment = 'Center'
+            [void]$center.Children.Add($plus)
+            $label = New-Text ([string]$cat.placeholder) 11 '#969388' $false
+            $label.HorizontalAlignment = 'Center'
+            $label.Margin = [Windows.Thickness]::new(0,10,0,0)
+            [void]$center.Children.Add($label)
+            [void]$cell.Children.Add($center)
+            $cell.Tag = $cat
+            $cell.Add_MouseLeftButtonDown({ param($s,$e)
+                $script:namingCat = $s.Tag; Render-Front
+            })
+        }
+        return $cell
+    }
+    # 正常格子
+    $border = [Windows.Controls.Border]::new()
+    $border.Background = Brush '#FCFBF7'
+    $border.BorderBrush = Brush '#E7E3D9'; $border.BorderThickness = [Windows.Thickness]::new(1)
+    $border.CornerRadius = [Windows.CornerRadius]::new(14)
+    $border.Padding = [Windows.Thickness]::new(20)
+    if ([int]$cat.slot -lt 2) { $border.MinHeight = 350 } else { $border.MinHeight = 230 }
+    $stack = [Windows.Controls.StackPanel]::new()
+    $head = [Windows.Controls.Grid]::new()
+    $head.Margin = [Windows.Thickness]::new(0,0,0,8)
+    $dot = [Windows.Controls.Border]::new()
+    $dot.Width = 8; $dot.Height = 8; $dot.CornerRadius = [Windows.CornerRadius]::new(4)
+    $dot.Background = Brush $script:accentColors[[int]$cat.slot]
+    $dot.HorizontalAlignment = 'Left'; $dot.VerticalAlignment = 'Center'
+    [void]$head.Children.Add($dot)
+    $titleTb = New-Text ([string]$cat.title) 15 '#494840' $true
+    $titleTb.Margin = [Windows.Thickness]::new(16,0,0,0)
+    $titleTb.MaxWidth = 340; $titleTb.TextTrimming = 'CharacterEllipsis'
+    [void]$head.Children.Add($titleTb)
+    $plus = New-CircleBtn '+' 22 $script:tintColors[[int]$cat.slot] $script:accentColors[[int]$cat.slot] 14
+    $plus.HorizontalAlignment = 'Right'; $plus.ToolTip = '新增一条'
+    $plus.Tag = $cat
+    $plus.Add_MouseLeftButtonDown({ param($s,$e)
+        $script:addingCat = $s.Tag; Render-Front
+    })
+    [void]$head.Children.Add($plus)
+    [void]$stack.Children.Add($head)
+    foreach ($task in $cat.tasks) {
+        [void]$stack.Children.Add((New-TaskRow $cat $task))
+    }
+    if ($script:addingCat -eq $cat) {
+        $inputWrap = New-InlineInput '输入任务, 回车确定, Esc 取消'
+        $inputWrap.Margin = [Windows.Thickness]::new(24,5,0,2)
+        $tb = $inputWrap.Child; $tb.Tag = $cat
+        $tb.Add_KeyDown({ param($s,$e)
+            if ($e.Key -eq 'Return') {
+                $name = $s.Text.Trim()
+                if ($name) {
+                    [void]$s.Tag.tasks.Add((New-TaskObj $name $false 'check'))
+                    $script:addingCat = $null; Save-All; Render-Front
+                }
+                $e.Handled = $true
+            } elseif ($e.Key -eq 'Escape') {
+                $script:addingCat = $null; Render-Front; $e.Handled = $true
+            }
+        })
+        $tb.Add_Loaded({ param($s,$e) [void]$s.Focus() })
+        [void]$stack.Children.Add($inputWrap)
+    }
+    $border.Child = $stack
+    [void]$cell.Children.Add($border)
+    return $cell
+}
+function Render-Front {
+    $frontPanel.Children.Clear()
+    $now = Get-Date
+    $head = [Windows.Controls.Grid]::new()
+    $head.Margin = [Windows.Thickness]::new(0,0,0,20)
+    $head.Cursor = [Windows.Input.Cursors]::SizeAll
+    $title = New-Text '今天' 23 '#494840' $true
+    [void]$head.Children.Add($title)
+    $right = [Windows.Controls.StackPanel]::new()
+    $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v8" 11 '#969388' $false
+    [void]$right.Children.Add($dateTb)
+    $hideBtn = New-Text '×' 14 '#CFC9BA' $false
+    $hideBtn.Margin = [Windows.Thickness]::new(14,0,0,0)
+    $hideBtn.Cursor = [Windows.Input.Cursors]::Hand
+    $hideBtn.ToolTip = '收起到托盘'
+    $hideBtn.Add_MouseLeftButtonDown({ param($s,$e) Hide-ToTray })
+    [void]$right.Children.Add($hideBtn)
+    [void]$head.Children.Add($right)
+    $head.Add_MouseLeftButtonDown({ param($s,$e)
+        if ($e.ButtonState -eq 'Pressed' -and $window.IsVisible) {
+            try { $window.DragMove() } catch {}
+            Save-Settings
+        }
+    })
+    [void]$frontPanel.Children.Add($head)
+    $grid = [Windows.Controls.Grid]::new()
+    foreach ($i in 0..1) {
+        $cd = [Windows.Controls.ColumnDefinition]::new()
+        $cd.Width = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star)
+        [void]$grid.ColumnDefinitions.Add($cd)
+        $rd = [Windows.Controls.RowDefinition]::new()
+        $rd.Height = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Auto)
+        [void]$grid.RowDefinitions.Add($rd)
+    }
+    foreach ($cat in $script:cats) {
+        $cell = New-Cell $cat
+        [Windows.Controls.Grid]::SetRow($cell, [Math]::Floor([int]$cat.slot / 2))
+        [Windows.Controls.Grid]::SetColumn($cell, ([int]$cat.slot % 2))
+        [void]$grid.Children.Add($cell)
+    }
+    [void]$frontPanel.Children.Add($grid)
+    $spacer = [Windows.Controls.Border]::new()
+    $spacer.Height = 24
+    [void]$frontPanel.Children.Add($spacer)
+}
+
+# ---------- 背面: 近30天月视图(30 根细柱 + 7日趋势线, 翻面时生长动画) ----------
+function Get-DayCats([string]$dateStr) {
+    # 今天用实时数据, 过去的日子读历史快照; 没记录返回 $null(不补假的 0)
+    if ($dateStr -eq (TodayStr)) {
+        $arr = @()
+        foreach ($cat in $script:cats) { $arr += (Get-CatScore $cat) }
+        return $arr
+    }
+    if ($script:history.ContainsKey($dateStr)) { return @($script:history[$dateStr]) }
+    return $null
+}
+function Format-Score([double]$v) {
+    if ([Math]::Abs($v - [Math]::Round($v)) -lt 0.05) { return [string][int][Math]::Round($v) }
+    return $v.ToString('0.0')
+}
+function Render-Back {
+    $backPanel.Children.Clear()
+    $today = (Get-Date).Date
+    $start = $today.AddDays(-29)
+    $head = [Windows.Controls.Grid]::new()
+    $head.Cursor = [Windows.Input.Cursors]::SizeAll
+    [void]$head.Children.Add((New-Text '近30天' 22 '#494840' $true))
+    $range = New-Text "$($start.Month)月$($start.Day)日 — $($today.Month)月$($today.Day)日 · 每日记录" 11 '#969388' $false
+    $range.HorizontalAlignment = 'Right'
+    [void]$head.Children.Add($range)
+    $head.Add_MouseLeftButtonDown({ param($s,$e)
+        if ($e.ButtonState -eq 'Pressed') {
+            try { $window.DragMove() } catch {}
+            Save-Settings
+        }
+    })
+    [void]$backPanel.Children.Add($head)
+    # 图例
+    $legend = [Windows.Controls.StackPanel]::new()
+    $legend.Orientation = 'Horizontal'
+    $legend.Margin = [Windows.Thickness]::new(0,18,0,4)
+    foreach ($cat in $script:cats) {
+        if (-not $cat.enabled) { continue }
+        $swatch = [Windows.Controls.Border]::new()
+        $swatch.Width = 11; $swatch.Height = 11
+        $swatch.CornerRadius = [Windows.CornerRadius]::new(3)
+        $swatch.Background = Brush $script:slotColors[[int]$cat.slot]
+        $swatch.Margin = [Windows.Thickness]::new(0,0,5,0)
+        $swatch.VerticalAlignment = 'Center'
+        [void]$legend.Children.Add($swatch)
+        $name = [string]$cat.title
+        if ([int]$cat.slot -eq 1) { $name = '项目 · 公众号' }
+        $nameTb = New-Text $name 11 '#969388' $false
+        $nameTb.Margin = [Windows.Thickness]::new(0,0,16,0)
+        [void]$legend.Children.Add($nameTb)
+    }
+    $trendKey = New-Text '— 7日趋势' 11 '#788A78' $false
+    $trendKey.Margin = [Windows.Thickness]::new(0,0,16,0)
+    [void]$legend.Children.Add($trendKey)
+    [void]$legend.Children.Add((New-Text '柱高 = 那天完成程度' 11 '#B5B2A6' $false))
+    [void]$backPanel.Children.Add($legend)
+    # 图表区: 30 根细柱(一天一根, 整合分段) + 7日均线
+    $chartW = 952.0; $plotH = 340.0; $barW = 12.0
+    $pitch = $chartW / 30
+    $canvas = [Windows.Controls.Canvas]::new()
+    $canvas.Width = $chartW; $canvas.Height = $plotH
+    $canvas.Margin = [Windows.Thickness]::new(0,14,0,0)
+    $canvas.HorizontalAlignment = 'Center'
+    $ratios = @()          # 每天完成比例, 没记录为 $null
+    $barStacks = @()       # 参与生长动画的柱子
+    $recordedDays = 0
+    for ($i = 0; $i -lt 30; $i++) {
+        $day = $start.AddDays($i)
+        $dateStr = $day.ToString('yyyy-MM-dd')
+        $isToday = ($i -eq 29)
+        $cx = $pitch * $i + $pitch / 2
+        if ($isToday) {
+            $todayBg = [Windows.Controls.Border]::new()
+            $todayBg.Width = $pitch - 4; $todayBg.Height = $plotH
+            $todayBg.Background = Brush '#F0EDE4'
+            $todayBg.CornerRadius = [Windows.CornerRadius]::new(8)
+            [Windows.Controls.Canvas]::SetLeft($todayBg, $cx - ($pitch - 4) / 2)
+            [Windows.Controls.Canvas]::SetTop($todayBg, 0)
+            [void]$canvas.Children.Add($todayBg)
+        }
+        # 极淡的整高轨道: 没记录的日子只剩它, 不画假的 0 柱
+        $track = [Windows.Controls.Border]::new()
+        $track.Width = $barW; $track.Height = $plotH
+        $track.Background = Brush '#EEECE5'; $track.Opacity = 0.55
+        $track.CornerRadius = [Windows.CornerRadius]::new(4)
+        [Windows.Controls.Canvas]::SetLeft($track, $cx - $barW / 2)
+        [Windows.Controls.Canvas]::SetTop($track, 0)
+        [void]$canvas.Children.Add($track)
+        $dayCats = Get-DayCats $dateStr
+        $ratio = $null
+        $tipLines = @("$($day.Month)月$($day.Day)日 · 周$($script:weekChars[[int]$day.DayOfWeek])")
+        if ($null -ne $dayCats) {
+            $totalPlanned = 0; $totalScore = 0.0
+            foreach ($dc in $dayCats) {
+                if ([int]$dc.planned -gt 0) {
+                    $totalPlanned += [int]$dc.planned
+                    $totalScore += [double]$dc.score
+                }
+            }
+            if ($totalPlanned -gt 0) {
+                $recordedDays++
+                $ratio = $totalScore / $totalPlanned
+                if ($ratio -gt 1) { $ratio = 1 }
+                # 分段堆叠: 日常在最下面, 往上依次是其他格子
+                $inner = [Windows.Controls.StackPanel]::new()
+                $inner.VerticalAlignment = 'Bottom'
+                for ($sIdx = 3; $sIdx -ge 0; $sIdx--) {
+                    if ($sIdx -ge $dayCats.Count) { continue }
+                    $dc = $dayCats[$sIdx]
+                    if ([int]$dc.planned -le 0) { continue }
+                    $catName = [string]$script:cats[$sIdx].title
+                    if (-not $catName) { $catName = "分类$($sIdx + 1)" }
+                    $tipLines += "$catName $(Format-Score ([double]$dc.score))/$([int]$dc.planned) 项"
+                    if ([double]$dc.score -le 0) { continue }
+                    $segH = $plotH * ([double]$dc.score / $totalPlanned)
+                    if ($segH -lt 2) { $segH = 2 }
+                    $seg = [Windows.Controls.Border]::new()
+                    $seg.Width = $barW; $seg.Height = $segH
+                    $seg.Background = Brush $script:slotColors[$sIdx]
+                    $seg.CornerRadius = [Windows.CornerRadius]::new(3,3,0,0)
+                    [void]$inner.Children.Add($seg)
+                }
+                $holder = [Windows.Controls.Grid]::new()
+                $holder.Width = $barW; $holder.Height = $plotH
+                $inner.VerticalAlignment = 'Bottom'
+                [void]$holder.Children.Add($inner)
+                $holder.RenderTransformOrigin = [Windows.Point]::new(0.5, 1)
+                $holder.RenderTransform = [Windows.Media.ScaleTransform]::new(1, 1)
+                [Windows.Controls.Canvas]::SetLeft($holder, $cx - $barW / 2)
+                [Windows.Controls.Canvas]::SetTop($holder, 0)
+                [void]$canvas.Children.Add($holder)
+                $barStacks += $holder
+            }
+        }
+        if ($null -eq $ratio) { $tipLines += '这天没有记录' }
+        $ratios += $ratio
+        # 悬停热区: 一整列, 暖白小卡片
+        $hit = [Windows.Controls.Border]::new()
+        $hit.Width = $pitch; $hit.Height = $plotH
+        $hit.Background = [Windows.Media.Brushes]::Transparent
+        $tipBorder = [Windows.Controls.Border]::new()
+        $tipBorder.Background = Brush '#FCFBF7'
+        $tipBorder.BorderBrush = Brush '#E7E3D9'; $tipBorder.BorderThickness = [Windows.Thickness]::new(1)
+        $tipBorder.CornerRadius = [Windows.CornerRadius]::new(8)
+        $tipBorder.Padding = [Windows.Thickness]::new(10,7,10,7)
+        $tipTb = New-Text ($tipLines -join "`n") 11 '#494840' $false
+        $tipBorder.Child = $tipTb
+        $hit.ToolTip = $tipBorder
+        [Windows.Controls.ToolTipService]::SetInitialShowDelay($hit, 250)
+        [Windows.Controls.Canvas]::SetLeft($hit, $pitch * $i)
+        [Windows.Controls.Canvas]::SetTop($hit, 0)
+        [void]$canvas.Children.Add($hit)
+    }
+    # 7日均线: 只用有记录的日子算, 记录满 3 天才出现, 满 7 天才实
+    $trendPath = $null; $trendLen = 0.0
+    if ($recordedDays -ge 3) {
+        $points = New-Object System.Collections.ArrayList
+        $seen = 0
+        for ($i = 0; $i -lt 30; $i++) {
+            if ($null -ne $ratios[$i]) { $seen++ }
+            if ($seen -lt 2) { continue }
+            $sum = 0.0; $cnt = 0
+            for ($j = [Math]::Max(0, $i - 6); $j -le $i; $j++) {
+                if ($null -ne $ratios[$j]) { $sum += [double]$ratios[$j]; $cnt++ }
+            }
+            if ($cnt -eq 0) { continue }
+            $avg = $sum / $cnt
+            $px = $pitch * $i + $pitch / 2
+            $py = $plotH - $avg * $plotH
+            [void]$points.Add([Windows.Point]::new($px, $py))
+        }
+        if ($points.Count -ge 2) {
+            $figure = [Windows.Media.PathFigure]::new()
+            $figure.StartPoint = $points[0]
+            for ($i = 1; $i -lt $points.Count; $i++) {
+                $prev = $points[$i - 1]; $curr = $points[$i]
+                $midX = ($prev.X + $curr.X) / 2
+                $seg = [Windows.Media.BezierSegment]::new(
+                    [Windows.Point]::new($midX, $prev.Y),
+                    [Windows.Point]::new($midX, $curr.Y),
+                    $curr, $true)
+                [void]$figure.Segments.Add($seg)
+                $dx = $curr.X - $prev.X; $dy = $curr.Y - $prev.Y
+                $trendLen += [Math]::Sqrt($dx * $dx + $dy * $dy) * 1.05
+            }
+            $geo = [Windows.Media.PathGeometry]::new()
+            [void]$geo.Figures.Add($figure)
+            $trendPath = [Windows.Shapes.Path]::new()
+            $trendPath.Data = $geo
+            $trendPath.Stroke = Brush '#788A78'; $trendPath.StrokeThickness = 2
+            $trendPath.StrokeStartLineCap = 'Round'; $trendPath.StrokeEndLineCap = 'Round'
+            $trendPath.IsHitTestVisible = $false
+            if ($recordedDays -lt 7) { $trendPath.Opacity = 0.45 } else { $trendPath.Opacity = 0.9 }
+            [void]$canvas.Children.Add($trendPath)
+        }
+    }
+    [void]$backPanel.Children.Add($canvas)
+    # 日期标签: 每 7 天一个, 最后是今天
+    $labelCanvas = [Windows.Controls.Canvas]::new()
+    $labelCanvas.Width = $chartW; $labelCanvas.Height = 18
+    $labelCanvas.Margin = [Windows.Thickness]::new(0,10,0,0)
+    $labelCanvas.HorizontalAlignment = 'Center'
+    foreach ($i in @(0, 7, 14, 21, 29)) {
+        $day = $start.AddDays($i)
+        if ($i -eq 29) {
+            $lb = New-Text '今天' 11 '#879D80' $true
+        } else {
+            $lb = New-Text "$($day.Month)/$($day.Day)" 10 '#969388' $false
+        }
+        $lb.Width = 60; $lb.TextAlignment = 'Center'
+        [Windows.Controls.Canvas]::SetLeft($lb, $pitch * $i + $pitch / 2 - 30)
+        [Windows.Controls.Canvas]::SetTop($lb, 0)
+        [void]$labelCanvas.Children.Add($lb)
+    }
+    [void]$backPanel.Children.Add($labelCanvas)
+    if ($recordedDays -lt 3) {
+        $gentle = New-Text '记录正在慢慢积累, 过几天这里会长出趋势线' 11 '#B5B2A6' $false
+        $gentle.HorizontalAlignment = 'Center'
+        $gentle.Margin = [Windows.Thickness]::new(0,16,0,0)
+        [void]$backPanel.Children.Add($gentle)
+    }
+    # 页脚
+    $footer = [Windows.Controls.Grid]::new()
+    $footer.Margin = [Windows.Thickness]::new(0,200,36,0)
+    [void]$footer.Children.Add((New-Text '慢慢来, 记录本身就是积累' 11 '#969388' $false))
+    $backBtn = New-Text '↩ 返回今天' 11 '#7C7A70' $false
+    $backBtn.HorizontalAlignment = 'Right'
+    $backBtn.Cursor = [Windows.Input.Cursors]::Hand
+    $backBtn.Add_MouseLeftButtonDown({ param($s,$e) Flip-Paper })
+    [void]$footer.Children.Add($backBtn)
+    [void]$backPanel.Children.Add($footer)
+    # 生长动画: 柱子依次长出, 趋势线随后描绘; 动画失败也不影响最终显示
+    try {
+        $ease = [Windows.Media.Animation.CubicEase]::new()
+        $ease.EasingMode = 'EaseOut'
+        for ($i = 0; $i -lt $barStacks.Count; $i++) {
+            $holder = $barStacks[$i]
+            $holder.RenderTransform.ScaleY = 0
+            $anim = [Windows.Media.Animation.DoubleAnimation]::new(0.0, 1.0, [Windows.Duration]::new([TimeSpan]::FromMilliseconds(550)))
+            $anim.BeginTime = [TimeSpan]::FromMilliseconds($i * 15)
+            $anim.EasingFunction = $ease
+            $anim.FillBehavior = 'HoldEnd'
+            $holder.RenderTransform.BeginAnimation([Windows.Media.ScaleTransform]::ScaleYProperty, $anim)
+        }
+        if ($null -ne $trendPath -and $trendLen -gt 0) {
+            $dashVal = $trendLen / 2
+            $dash = [Windows.Media.DoubleCollection]::new()
+            [void]$dash.Add($dashVal); [void]$dash.Add($dashVal)
+            $trendPath.StrokeDashArray = $dash
+            $trendPath.StrokeDashOffset = $dashVal
+            $lineAnim = [Windows.Media.Animation.DoubleAnimation]::new($dashVal, 0.0, [Windows.Duration]::new([TimeSpan]::FromMilliseconds(500)))
+            $lineAnim.BeginTime = [TimeSpan]::FromMilliseconds(450)
+            $lineAnim.EasingFunction = $ease
+            $lineAnim.FillBehavior = 'HoldEnd'
+            $trendPath.BeginAnimation([Windows.Shapes.Shape]::StrokeDashOffsetProperty, $lineAnim)
+        }
+    } catch {
+        Write-ErrorLog 'Back-Animation' $_
+        foreach ($holder in $barStacks) { $holder.RenderTransform.ScaleY = 1 }
+        if ($null -ne $trendPath) { $trendPath.StrokeDashOffset = 0 }
+    }
+}
+
+# ---------- 翻面(横向挤压再展开, 约 450ms) ----------
+function Flip-Paper {
+    if ($script:flipping) { return }
+    $script:flipping = $true
+    $script:flipStep = 0
+    $timer = [Windows.Threading.DispatcherTimer]::new()
+    $timer.Interval = [TimeSpan]::FromMilliseconds(16)
+    $timer.Add_Tick({ param($s,$e)
+        $script:flipStep++
+        $half = 14
+        if ($script:flipStep -le $half) {
+            $paperScale.ScaleX = [Math]::Cos(($script:flipStep / $half) * [Math]::PI / 2)
+            if ($script:flipStep -eq $half) {
+                if ($script:showingBack) {
+                    try { Render-Front } catch { Write-ErrorLog 'Flip-RenderFront' $_ }
+                    $backPanel.Visibility = 'Collapsed'; $frontPanel.Visibility = 'Visible'
+                    $foldCorner.ToolTip = '翻到近30天'
+                } else {
+                    try { Render-Back } catch { Write-ErrorLog 'Flip-RenderBack' $_ }
+                    $frontPanel.Visibility = 'Collapsed'; $backPanel.Visibility = 'Visible'
+                    $foldCorner.ToolTip = '返回今天'
+                }
+                $script:showingBack = -not $script:showingBack
+            }
+        } else {
+            $t = ($script:flipStep - $half) / $half
+            $paperScale.ScaleX = [Math]::Sin($t * [Math]::PI / 2)
+            if ($script:flipStep -ge ($half * 2)) {
+                $paperScale.ScaleX = 1
+                $script:flipping = $false
+                $s.Stop()
+            }
+        }
+    })
+    $timer.Start()
+}
+$foldCorner.Add_MouseLeftButtonDown({ param($s,$e) Flip-Paper })
+
+# ---------- 桌面层 / 托盘 ----------
+Add-Type -Namespace NyxGrid -Name Native -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool SetWindowPos(System.IntPtr hWnd, System.IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+'@
+function Send-DesktopLayer {
+    try {
+        $hwnd = (New-Object Windows.Interop.WindowInteropHelper($window)).Handle
+        [void][NyxGrid.Native]::SetWindowPos($hwnd, [IntPtr]1, 0, 0, 0, 0, 0x0013)
+    } catch {}
+}
+function Show-FromTray {
+    # 只按普通窗口顺序显示, 绝不置顶: 点其他 App 时立刻被盖住, 回到桌面就能看见
+    $window.Show()
+    [void]$window.Activate()
+}
+function Hide-ToTray { $window.Hide() }
+function Toggle-Tray {
+    if ($window.IsVisible -and $window.IsActive) { Hide-ToTray } else { Show-FromTray }
+}
+function Exit-App {
+    $script:reallyExit = $true
+    if ($script:tray) { $script:tray.Visible = $false; $script:tray.Dispose() }
+    Save-Settings; $window.Close()
+    [Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
+}
+$script:tray = [System.Windows.Forms.NotifyIcon]::new()
+$icoPath = Join-Path $scriptDir 'nyx.ico'
+if (Test-Path $icoPath) {
+    try { $script:tray.Icon = [System.Drawing.Icon]::new($icoPath) }
+    catch { $script:tray.Icon = [System.Drawing.SystemIcons]::Application }
+} else { $script:tray.Icon = [System.Drawing.SystemIcons]::Application }
+$script:tray.Text = 'Nyx 桌面四宫格'
+$script:tray.Visible = $true
+$trayMenu = [System.Windows.Forms.ContextMenuStrip]::new()
+$miShow = $trayMenu.Items.Add('显示 / 隐藏')
+$miShow.Add_Click({ Toggle-Tray })
+$miUpdate = $trayMenu.Items.Add('检查更新')
+$miUpdate.Add_Click({
+    $r = Try-GitHubUpdate
+    try {
+        if ($r -eq 'latest') { $script:tray.ShowBalloonTip(3000, 'Nyx 桌面四宫格', "已经是最新版 v$($script:appVersion)", [System.Windows.Forms.ToolTipIcon]::Info) }
+        else { $script:tray.ShowBalloonTip(3000, 'Nyx 桌面四宫格', '这次没连上 GitHub, 先继续用当前版', [System.Windows.Forms.ToolTipIcon]::Info) }
+    } catch {}
+})
+$miExit = $trayMenu.Items.Add('退出')
+$miExit.Add_Click({ Exit-App })
+$script:tray.ContextMenuStrip = $trayMenu
+$script:tray.Add_MouseClick({ param($s,$e)
+    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Toggle-Tray }
+})
+$window.Add_Closing({ param($s,$e)
+    if (-not $script:reallyExit) { $e.Cancel = $true; $window.Hide() }
+})
+$window.Add_Deactivated({
+    if ($window.IsVisible) { Send-DesktopLayer }
+})
+$window.Add_Loaded({ Send-DesktopLayer })
+$window.Add_LocationChanged({ Save-Settings })
+
+# 每 20 秒: 沉回桌面层 + 跨天自动换新一天
+$timer = [Windows.Threading.DispatcherTimer]::new()
+$timer.Interval = [TimeSpan]::FromSeconds(20)
+$timer.Add_Tick({
+    if ($window.IsVisible) { Send-DesktopLayer }
+    if (Process-CrossDay) {
+        try { if ($script:showingBack) { Render-Back } else { Render-Front } } catch { Write-ErrorLog 'CrossDay-Render' $_ }
+    }
+})
+$timer.Start()
+
+# ---------- 初始位置: 桌面右侧, 不挡左边的图标 ----------
+$area = [Windows.SystemParameters]::WorkArea
+if ([int]$script:settings.version -ge 7 -and [double]$script:settings.left -ge ($area.Left - 60) -and [double]$script:settings.left -lt ($area.Right - 100)) {
+    $window.Left = [double]$script:settings.left
+    $window.Top = [double]$script:settings.top
+} else {
+    # 新版默认位置: 贴右边缘, 左边留出图标列; 屏幕窄时右对齐优先, 不把右边推出屏幕
+    $defLeft = [Math]::Max($area.Left + 340, $area.Right - 1040 - 20)
+    if (($defLeft + 1040) -gt $area.Right) { $defLeft = $area.Right - 1040 - 20 }
+    if ($defLeft -lt $area.Left) { $defLeft = $area.Left }
+    $window.Left = $defLeft
+    $defTop = $area.Top + 24
+    if (($defTop + 800) -gt $area.Bottom) { $defTop = [Math]::Max($area.Top, $area.Bottom - 800) }
+    $window.Top = $defTop
+}
+try { Render-Front } catch { Write-ErrorLog 'Initial-RenderFront' $_ }
+$script:loading = $false
+Save-Settings
+$window.Show()
+[Windows.Threading.Dispatcher]::Run()
