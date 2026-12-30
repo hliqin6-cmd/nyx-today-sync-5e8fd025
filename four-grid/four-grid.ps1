@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV23')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV24')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,7 +28,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 23
+$script:appVersion = 24
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -82,12 +82,12 @@ $script:weekChars = @('日','一','二','三','四','五','六')
 # v21: 体态健身格内置视频。点任务文字直接打开视频, 左侧方框只打勾, 悬停看要点。
 # 选片经 GPT 评审后筛选: A/B3 跟练, B1/B2/B4 短示范, 热身用全身动态热身(她选定要链接)
 $script:fitnessVideos = @{
-    '热身：原地踏步摆臂1分钟' = @{ title = '《全身动态热身》体育老师Marshall'; dur = '1:22'; url = 'https://www.bilibili.com/video/BV1d4YJ6wEcp/'; btn = '打开热身视频'; tip = '原地轻松踏步、双臂自然前后摆动，身体慢慢活动开。视频动作多，跟不上就只做踏步摆臂；穿袜子，别光脚踩瓷砖。' }
-    'A 欧阳春晓翼状肩胛8分钟' = @{ title = '欧阳春晓《8min拯救翼状肩胛》'; dur = '约8分钟'; url = 'https://www.bilibili.com/video/BV1tt421u7QW/'; btn = '打开跟练视频'; tip = '趴地/跪地垫厚毛巾；脖子抢力或肩前夹疼就缩小幅度，不夹背硬跟。' }
-    'B1 墙面推撑 8次×2组' = @{ title = '《墙壁俯卧撑横板》FreeFitness健身'; dur = '1:28'; url = 'https://www.bilibili.com/video/BV1y3dsB7ESj/'; btn = '打开动作示范'; tip = '双手扶墙与肩同宽，身体成斜线，推时感受腋下侧面发力，不耸肩不夹背；太轻松就脚往后挪一点。' }
-    'B2 坐床沿起立 8次×2组' = @{ title = '《膝盖康复必练动作——椅子起身》张翔炜'; dur = '2:27'; url = 'https://www.bilibili.com/video/BV1A14y137bo/'; btn = '打开动作示范'; tip = '家里用凳子代替视频里的椅子：凳子靠墙放防滑，坐前半边脚踩稳，身体略前倾，臀部发力站起，坐下放慢；凳子晃或太矮就改坐床沿。' }
-    'B3 床上臀桥 10次×2组' = @{ title = '《仰卧臀桥详细教程》飞特那斯'; dur = '1:19'; url = 'https://www.bilibili.com/video/BV1RA411f7PB/'; btn = '打开动作示范'; tip = '躺床上屈膝，臀部发力抬起停1秒再放下，不用腰硬顶。' }
-    'B4 扶墙提踵 12次×2组' = @{ title = '《如何进行提踵训练？》大奇运动康复'; dur = '1:11'; url = 'https://www.bilibili.com/video/BV1Eob8eEEjs/'; btn = '打开动作示范'; tip = '扶墙站稳，脚跟抬起停1秒慢慢落下，穿袜子别光脚踩瓷砖。' }
+    '热身 1分钟' = @{ title = '《全身动态热身》体育老师Marshall'; dur = '1:22'; url = 'https://www.bilibili.com/video/BV1d4YJ6wEcp/'; btn = '打开热身视频'; tip = '原地轻松踏步、双臂自然前后摆动，身体慢慢活动开。视频动作多，跟不上就只做踏步摆臂；穿袜子，别光脚踩瓷砖。' }
+    'A 翼状肩胛' = @{ title = '欧阳春晓《8min拯救翼状肩胛》'; dur = '约8分钟'; url = 'https://www.bilibili.com/video/BV1tt421u7QW/'; btn = '打开跟练视频'; tip = '趴地/跪地垫厚毛巾；脖子抢力或肩前夹疼就缩小幅度，不夹背硬跟。' }
+    'B1 推撑' = @{ title = '《墙壁俯卧撑横板》FreeFitness健身'; dur = '1:28'; url = 'https://www.bilibili.com/video/BV1y3dsB7ESj/'; btn = '打开动作示范'; tip = '双手扶墙与肩同宽，身体成斜线，推时感受腋下侧面发力，不耸肩不夹背；太轻松就脚往后挪一点。' }
+    'B2 起立' = @{ title = '《膝盖康复必练动作——椅子起身》张翔炜'; dur = '2:27'; url = 'https://www.bilibili.com/video/BV1A14y137bo/'; btn = '打开动作示范'; tip = '家里用凳子代替视频里的椅子：凳子靠墙放防滑，坐前半边脚踩稳，身体略前倾，臀部发力站起，坐下放慢；凳子晃或太矮就改坐床沿。' }
+    'B3 臀桥' = @{ title = '《仰卧臀桥详细教程》飞特那斯'; dur = '1:19'; url = 'https://www.bilibili.com/video/BV1RA411f7PB/'; btn = '打开动作示范'; tip = '躺床上屈膝，臀部发力抬起停1秒再放下，不用腰硬顶。' }
+    'B4 提踵' = @{ title = '《如何进行提踵训练？》大奇运动康复'; dur = '1:11'; url = 'https://www.bilibili.com/video/BV1Eob8eEEjs/'; btn = '打开动作示范'; tip = '扶墙站稳，脚跟抬起停1秒慢慢落下，穿袜子别光脚踩瓷砖。' }
 }
 function Write-ErrorLog([string]$where, $err) {
     try {
@@ -114,10 +114,10 @@ function New-CatObj([int]$slot, [string]$title, [string]$placeholder, [bool]$ena
 function New-WinterTasks([bool]$done) {
     # B 冬天版抗阻四件套: 全程站着或在床上, 不趴冷地板, 不用器材, 约8分钟
     $items = @(
-        (New-TaskObj 'B1 墙面推撑 8次×2组' $true 'choiceB' '双手扶墙与肩同宽，身体成斜线，推时感受腋下侧面发力，不耸肩不夹背；太轻松就脚往后挪一点。'),
-        (New-TaskObj 'B2 坐床沿起立 8次×2组' $true 'choiceB' '坐在床沿脚踩稳，站起时臀部发力，坐下放慢；膝盖不适就减小幅度、手扶床沿借力。'),
-        (New-TaskObj 'B3 床上臀桥 10次×2组' $true 'choiceB' '躺床上屈膝，臀部发力抬起停1秒再放下，不用腰硬顶。'),
-        (New-TaskObj 'B4 扶墙提踵 12次×2组' $true 'choiceB' '扶墙站稳，脚跟抬起停1秒慢慢落下，穿袜子别光脚踩瓷砖。')
+        (New-TaskObj 'B1 推撑' $true 'choiceB' '墙面推撑8次×2组。双手扶墙与肩同宽，身体成斜线，推时感受腋下侧面发力，不耸肩不夹背；太轻松就脚往后挪一点。'),
+        (New-TaskObj 'B2 起立' $true 'choiceB' '坐床沿起立8次×2组（凳子靠墙代替椅子）。坐在床沿脚踩稳，站起时臀部发力，坐下放慢；膝盖不适就减小幅度、手扶床沿借力。'),
+        (New-TaskObj 'B3 臀桥' $true 'choiceB' '床上臀桥10次×2组。躺床上屈膝，臀部发力抬起停1秒再放下，不用腰硬顶。'),
+        (New-TaskObj 'B4 提踵' $true 'choiceB' '扶墙提踵12次×2组。扶墙站稳，脚跟抬起停1秒慢慢落下，穿袜子别光脚踩瓷砖。')
     )
     foreach ($t in $items) { $t.done = $done }
     return $items
@@ -125,8 +125,8 @@ function New-WinterTasks([bool]$done) {
 function New-FitnessCat {
     # 左下格: 热身必做, A/B 二选一(趋势图里只算一件, 不重复扣分; B 拆成四件, 做几件算几分之几)
     $cat = New-CatObj 2 '体态健身（二选一）' '' $true
-    [void]$cat.tasks.Add((New-TaskObj '热身：原地踏步摆臂1分钟' $true 'check' '身体冰凉时先热身；穿袜子，别光脚踩瓷砖。'))
-    [void]$cat.tasks.Add((New-TaskObj 'A 欧阳春晓翼状肩胛8分钟' $true 'choice' '欧阳春晓《8min拯救翼状肩胛》BV1tt421u7QW。趴地/跪地垫厚毛巾；脖子抢力或肩前夹疼就缩小幅度，不夹背硬跟。'))
+    [void]$cat.tasks.Add((New-TaskObj '热身 1分钟' $true 'check' '原地踏步摆臂1分钟。身体冰凉时先热身；穿袜子，别光脚踩瓷砖。'))
+    [void]$cat.tasks.Add((New-TaskObj 'A 翼状肩胛' $true 'choice' '欧阳春晓《8min拯救翼状肩胛》BV1tt421u7QW。趴地/跪地垫厚毛巾；脖子抢力或肩前夹疼就缩小幅度，不夹背硬跟。'))
     foreach ($t in (New-WinterTasks $false)) { [void]$cat.tasks.Add($t) }
     return $cat
 }
@@ -153,13 +153,32 @@ function Migrate-WinterTasks($cats) {
     }
     $slot2.tasks = $newTasks
 }
+function Migrate-ShortFitnessNames($cats) {
+    # v24: 体态任务名缩短(格局尺寸不变, 只改文字给以后任务留空间); 旧名原地改短名, 打勾和 id 不动
+    $map = @{
+        '热身：原地踏步摆臂1分钟' = '热身 1分钟'
+        'A 欧阳春晓翼状肩胛8分钟' = 'A 翼状肩胛'
+        'B1 墙面推撑 8次×2组' = 'B1 推撑'
+        'B2 坐床沿起立 8次×2组' = 'B2 起立'
+        'B3 床上臀桥 10次×2组' = 'B3 臀桥'
+        'B4 扶墙提踵 12次×2组' = 'B4 提踵'
+    }
+    foreach ($cat in $cats) {
+        if ([int]$cat.slot -ne 2) { continue }
+        foreach ($tk in $cat.tasks) {
+            $old = [string]$tk.title
+            if ($map.ContainsKey($old)) { $tk.title = $map[$old] }
+        }
+    }
+}
+
 function New-IeltsCat {
     # 右下格: 学习(雅思+阅读)。远程计划没到时先放兜底任务, 格子不空; id 带 ielts- 前缀, 远程计划来时整体替换
     $cat = New-CatObj 3 '学习' '' $true
-    $main = New-TaskObj '词汇花园过一关（约5分钟）' $true 'check' '工作台「词汇花园」页签，点当前关卡配对就行。保底版：只配对1组也算，约1分钟。'
+    $main = New-TaskObj '词汇花园' $true 'check' '过一关约5分钟。工作台「词汇花园」页签，点当前关卡配对就行。保底版：只配对1组也算，约1分钟。'
     $main.id = 'ielts-default-main'
     [void]$cat.tasks.Add($main)
-    $shot = New-TaskObj '做完截图发 Nyx 记星 ⭐' $true 'check' '截图发到雅思侧聊，Nyx 当场记星和具体表扬。'
+    $shot = New-TaskObj '截图记星 ⭐' $true 'check' '截图发到雅思侧聊，Nyx 当场记星和具体表扬。'
     $shot.id = 'ielts-default-shot'
     [void]$cat.tasks.Add($shot)
     return $cat
@@ -232,6 +251,7 @@ function Load-Data {
                 }
                 $script:cats = $loaded
                 Migrate-WinterTasks $script:cats
+                Migrate-ShortFitnessNames $script:cats
             }
         } catch { $script:cats = New-DefaultCats; $script:dataDate = TodayStr }
     }
@@ -269,13 +289,13 @@ function Get-TodayFitnessTitles {
     # v22: 体态健身格只推今天要练的。周二/周五腿臀抗阻, 其余日子体态二选一, 周日恢复
     $today = Get-Date
     $key = $today.ToString('yyyy-MM-dd')
-    if ($key -eq '2026-12-30') { return @('热身：原地踏步摆臂1分钟','B1 墙面推撑 8次×2组','B2 坐床沿起立 8次×2组') }
-    if ($key -eq '2026-12-31') { return @('热身：原地踏步摆臂1分钟','A 欧阳春晓翼状肩胛8分钟','B1 墙面推撑 8次×2组') }
+    if ($key -eq '2026-12-30') { return @('热身 1分钟','B1 推撑','B2 起立') }
+    if ($key -eq '2026-12-31') { return @('热身 1分钟','A 翼状肩胛','B1 推撑') }
     switch ([int]$today.DayOfWeek) {
-        2 { return @('热身：原地踏步摆臂1分钟','B2 坐床沿起立 8次×2组','B3 床上臀桥 10次×2组','B4 扶墙提踵 12次×2组') }
-        5 { return @('热身：原地踏步摆臂1分钟','B2 坐床沿起立 8次×2组','B3 床上臀桥 10次×2组','B4 扶墙提踵 12次×2组') }
-        0 { return @('热身：原地踏步摆臂1分钟','B4 扶墙提踵 12次×2组') }
-        default { return @('热身：原地踏步摆臂1分钟','A 欧阳春晓翼状肩胛8分钟','B1 墙面推撑 8次×2组') }
+        2 { return @('热身 1分钟','B2 起立','B3 臀桥','B4 提踵') }
+        5 { return @('热身 1分钟','B2 起立','B3 臀桥','B4 提踵') }
+        0 { return @('热身 1分钟','B4 提踵') }
+        default { return @('热身 1分钟','A 翼状肩胛','B1 推撑') }
     }
 }
 function Is-TaskShownToday($cat, $task) {
@@ -290,7 +310,7 @@ function Get-CatScore($cat) {
         $choicePlanned = $false; $aDone = $false; $bTotal = 0; $bDone = 0
         foreach ($t in $cat.tasks) {
             if (-not (Is-TaskShownToday $cat $t)) { continue }
-            if ([string]$t.title -eq 'B4 扶墙提踵 12次×2组') { continue }
+            if ([string]$t.title -eq 'B4 提踵') { continue }
             if ($t.kind -eq 'choice' -or $t.kind -eq 'choiceB') {
                 # A/B 二选一: 整组只算一件; A 做完算满, B 四件做几件算几分之几, 取高者不叠加
                 if (-not $choicePlanned) { $planned++; $choicePlanned = $true }
@@ -608,7 +628,7 @@ function New-TaskRow($cat, $task) {
     # 只改显示不改存的标题, 打勾和记录都不受影响, 其他日子照常显示「涂大宝」
     $displayTitle = [string]$task.title
     $acidNight = ($displayTitle -eq '涂大宝') -and ((Get-Date).DayOfWeek -in @([DayOfWeek]::Tuesday, [DayOfWeek]::Friday))
-    if ($acidNight) { $displayTitle = '酸夜：擦T区 → 涂大宝' }
+    if ($acidNight) { $displayTitle = '酸夜：擦T区+涂大宝' }
     $titleTb = New-Text $displayTitle 14 '#494840' $false
     $titleTb.Cursor = [Windows.Input.Cursors]::Hand; $titleTb.Tag = $pair
     $titleTb.TextTrimming = 'CharacterEllipsis'; $titleTb.MaxWidth = 340
@@ -792,7 +812,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v23" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v24" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
