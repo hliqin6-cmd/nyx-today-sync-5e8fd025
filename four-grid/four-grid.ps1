@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV22')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV23')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,7 +28,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 22
+$script:appVersion = 23
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -57,6 +57,11 @@ $script:bossPlanUrls = @(
 $script:toutiaoPlanUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/toutiao.json',
     'https://cdn.jsdelivr.net/gh/hliqin6-cmd/nyx-today-sync-5e8fd025@main/four-grid/toutiao.json'
+)
+# 剪辑每日练习: Nyx 每天发布 four-grid/editing.json, 写入「项目」格, 只认今天日期
+$script:editingPlanUrls = @(
+    'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/editing.json',
+    'https://cdn.jsdelivr.net/gh/hliqin6-cmd/nyx-today-sync-5e8fd025@main/four-grid/editing.json'
 )
 $script:updatePublicKeyB64 = 'BgIAAAAkAABSU0ExAAgAAAEAAQAjimPNPTuNioIBjwq2TYnlk0Lw+3Icxlj82RbHyv2t8spF+QLTN82NT9dtoCipH0w9qzmfIQ61hIW5i6Xwy3NY8EaKgttaYtfyfof3hAHejrUJ3XDDw91odoqy7N5nLTs5oOZQ8EGQ0TeLa/8C3vMRAKf3Qh6WmsbH8zCTzjYnVu++67Zquc7ZA4Ztxof1GZA660RIt6VNW2tsh52qY7lIvBhDRj1558Bb+WVgRcOqSSXHcAVEWJbCIt6GgMa70yRaeFdPSjXEMrOQyiE71nvUsnEyZmSTefQfPW/IYsM29pwDL5BTcaxXRBNcAsAg9arFM4xPdI8cboneNYyQWNm0'
 $script:loading = $true
@@ -466,6 +471,7 @@ function Sync-IeltsPlan { return (Sync-RemotePlan 3 '学习' $script:ieltsPlanUr
 function Sync-ReadingPlan { return (Sync-RemotePlan 3 '学习' $script:readingPlanUrls 'reading' $true) }
 function Sync-BossPlan { return (Sync-RemotePlan 1 '项目' $script:bossPlanUrls 'boss' $true) }
 function Sync-ToutiaoPlan { return (Sync-RemotePlan 1 '项目' $script:toutiaoPlanUrls 'toutiao' $true) }
+function Sync-EditingPlan { return (Sync-RemotePlan 1 '项目' $script:editingPlanUrls 'editing' $true) }
 [void](Try-GitHubUpdate)
 
 Load-Data
@@ -477,6 +483,7 @@ Save-All
 [void](Sync-ReadingPlan)
 [void](Sync-BossPlan)
 [void](Sync-ToutiaoPlan)
+[void](Sync-EditingPlan)
 
 # ---------- 小工具: 造控件 ----------
 function New-Text([string]$text, [double]$size, [string]$color, [bool]$bold) {
@@ -785,7 +792,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v22" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v23" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
@@ -1160,6 +1167,7 @@ $miUpdate.Add_Click({
 [void](Sync-ReadingPlan)
 [void](Sync-BossPlan)
 [void](Sync-ToutiaoPlan)
+[void](Sync-EditingPlan)
     $r = Try-GitHubUpdate
     try {
         if ($r -eq 'latest') { $script:tray.ShowBalloonTip(3000, 'Nyx 桌面四宫格', "已经是最新版 v$($script:appVersion)", [System.Windows.Forms.ToolTipIcon]::Info) }
@@ -1191,6 +1199,7 @@ $timer.Add_Tick({
 [void](Sync-ReadingPlan)
 [void](Sync-BossPlan)
 [void](Sync-ToutiaoPlan)
+[void](Sync-EditingPlan)
         try { if ($script:showingBack) { Render-Back } else { Render-Front } } catch { Write-ErrorLog 'CrossDay-Render' $_ }
     }
 })
@@ -1201,7 +1210,8 @@ $ieltsTimer = [Windows.Threading.DispatcherTimer]::new()
 $ieltsTimer.Interval = [TimeSpan]::FromHours(1)
 $ieltsTimer.Add_Tick({ [void](Sync-IeltsPlan); [void](Sync-ReadingPlan)
 [void](Sync-BossPlan)
-[void](Sync-ToutiaoPlan) })
+[void](Sync-ToutiaoPlan)
+[void](Sync-EditingPlan) })
 $ieltsTimer.Start()
 
 # ---------- 初始位置: 桌面右侧, 不挡左边的图标 ----------
