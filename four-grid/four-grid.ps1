@@ -6,9 +6,21 @@ Add-Type -AssemblyName PresentationCore
 Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+# v21: 声明 DPI 感知, 避免 Windows 显示缩放把整张纸位图拉伸发糊
+try {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class NyxDpi {
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+}
+'@
+    if (-not [NyxDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { [void][NyxDpi]::SetProcessDPIAware() }
+} catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV20')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV21')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,7 +28,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 20
+$script:appVersion = 21
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -62,7 +74,7 @@ $script:topColors = @('#F4F5EC', '#FAF1EB', '#F9F3E7', '#F3F4F4')
 $script:borderColors = @('#CAD7C3', '#E3C9C4', '#DCD0B7', '#CAD5DF')
 $script:titleColors = @('#5D7658', '#986F6C', '#8E7956', '#667D91')
 $script:weekChars = @('日','一','二','三','四','五','六')
-# v20: 体态健身格内置视频。点任务文字弹小卡片(要点+视频按钮), 左侧方框只打勾。
+# v21: 体态健身格内置视频。点任务文字直接打开视频, 左侧方框只打勾, 悬停看要点。
 # 选片经 GPT 评审后筛选: A/B3 跟练, B1/B2/B4 短示范, 热身用全身动态热身(她选定要链接)
 $script:fitnessVideos = @{
     '热身：原地踏步摆臂1分钟' = @{ title = '《全身动态热身》体育老师Marshall'; dur = '1:22'; url = 'https://www.bilibili.com/video/BV1d4YJ6wEcp/'; btn = '打开热身视频'; tip = '原地轻松踏步、双臂自然前后摆动，身体慢慢活动开。视频动作多，跟不上就只做踏步摆臂；穿袜子，别光脚踩瓷砖。' }
@@ -72,76 +84,6 @@ $script:fitnessVideos = @{
     'B3 床上臀桥 10次×2组' = @{ title = '《仰卧臀桥详细教程》飞特那斯'; dur = '1:19'; url = 'https://www.bilibili.com/video/BV1RA411f7PB/'; btn = '打开动作示范'; tip = '躺床上屈膝，臀部发力抬起停1秒再放下，不用腰硬顶。' }
     'B4 扶墙提踵 12次×2组' = @{ title = '《如何进行提踵训练？》大奇运动康复'; dur = '1:11'; url = 'https://www.bilibili.com/video/BV1Eob8eEEjs/'; btn = '打开动作示范'; tip = '扶墙站稳，脚跟抬起停1秒慢慢落下，穿袜子别光脚踩瓷砖。' }
 }
-$script:videoPopup = $null
-function Close-VideoCard {
-    if ($script:videoPopup) { $script:videoPopup.IsOpen = $false }
-}
-function Show-VideoCard($anchor, $task) {
-    $info = $script:fitnessVideos[[string]$task.title]
-    if (-not $info) { return }
-    Close-VideoCard
-    $card = [Windows.Controls.Border]::new()
-    $card.Width = 320
-    $card.Background = Brush '#FCFBF7'
-    $card.BorderBrush = Brush '#E7E3D9'; $card.BorderThickness = [Windows.Thickness]::new(1)
-    $card.CornerRadius = [Windows.CornerRadius]::new(12)
-    $card.Padding = [Windows.Thickness]::new(16,13,16,14)
-    $shadow = [Windows.Media.Effects.DropShadowEffect]::new()
-    $shadow.Color = [Windows.Media.ColorConverter]::ConvertFromString('#766F60')
-    $shadow.Opacity = 0.16; $shadow.BlurRadius = 18; $shadow.ShadowDepth = 3; $shadow.Direction = 270
-    $card.Effect = $shadow
-    $stack = [Windows.Controls.StackPanel]::new()
-    $head = [Windows.Controls.Grid]::new()
-    $nameTb = New-Text ([string]$task.title) 14 '#494840' $true
-    $nameTb.TextWrapping = 'Wrap'; $nameTb.MaxWidth = 260
-    $nameTb.HorizontalAlignment = 'Left'
-    [void]$head.Children.Add($nameTb)
-    $closeTb = New-Text '×' 14 '#969388' $false
-    $closeTb.HorizontalAlignment = 'Right'; $closeTb.Cursor = [Windows.Input.Cursors]::Hand
-    $closeTb.ToolTip = '关闭'
-    $closeTb.Add_MouseLeftButtonDown({ param($s,$e) Close-VideoCard })
-    [void]$head.Children.Add($closeTb)
-    [void]$stack.Children.Add($head)
-    $tipTb = New-Text ([string]$info.tip) 13 '#6B675C' $false
-    $tipTb.TextWrapping = 'Wrap'; $tipTb.LineHeight = 19
-    $tipTb.Margin = [Windows.Thickness]::new(0,7,0,0)
-    [void]$stack.Children.Add($tipTb)
-    $videoLine = [string]$info.title
-    if ($info.dur) { $videoLine = "$videoLine · $($info.dur)" }
-    $videoTb = New-Text $videoLine 12 '#969388' $false
-    $videoTb.TextWrapping = 'Wrap'
-    $videoTb.Margin = [Windows.Thickness]::new(0,10,0,0)
-    [void]$stack.Children.Add($videoTb)
-    $btn = [Windows.Controls.Border]::new()
-    $btn.Background = Brush '#7F9776'
-    $btn.CornerRadius = [Windows.CornerRadius]::new(8)
-    $btn.Padding = [Windows.Thickness]::new(0,7,0,8)
-    $btn.Margin = [Windows.Thickness]::new(0,8,0,0)
-    $btn.Cursor = [Windows.Input.Cursors]::Hand
-    $btn.Tag = [string]$info.url
-    $btnTb = New-Text ([string]$info.btn) 13 '#FFFFFF' $true
-    $btnTb.HorizontalAlignment = 'Center'
-    $btn.Child = $btnTb
-    $btn.Add_MouseLeftButtonDown({ param($s,$e)
-        try { Start-Process $s.Tag } catch { Write-ErrorLog 'open-video' $_ }
-        Close-VideoCard
-    })
-    [void]$stack.Children.Add($btn)
-    $card.Child = $stack
-    $popup = [Windows.Controls.Primitives.Popup]::new()
-    $popup.Child = $card
-    $popup.PlacementTarget = $anchor
-    $popup.Placement = [Windows.Controls.Primitives.PlacementMode]::Right
-    $popup.HorizontalOffset = 10
-    $popup.VerticalOffset = -10
-    $popup.AllowsTransparency = $true
-    $popup.StaysOpen = $false
-    $popup.PopupAnimation = [Windows.Controls.Primitives.PopupAnimation]::Fade
-    $script:videoPopup = $popup
-    $popup.IsOpen = $true
-}
-
-
 function Write-ErrorLog([string]$where, $err) {
     try {
         $line = "{0} [{1}] {2}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $where, ($err | Out-String).Trim()
@@ -584,12 +526,15 @@ $reader = [System.Xml.XmlReader]::Create([System.IO.StringReader]::new($xaml))
 $script:window = [Windows.Markup.XamlReader]::Load($reader)
 $window = $script:window
 $paper = $window.FindName('Paper')
+[Windows.Media.TextOptions]::SetTextFormattingMode($window, [Windows.Media.TextFormattingMode]::Display)
+[Windows.Media.TextOptions]::SetTextRenderingMode($window, [Windows.Media.TextRenderingMode]::ClearType)
+$window.UseLayoutRounding = $true
+$window.SnapsToDevicePixels = $true
 $paperScale = $window.FindName('PaperScale')
 $paper.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5)
 $frontPanel = $window.FindName('FrontPanel')
 $backPanel = $window.FindName('BackPanel')
 $foldCorner = $window.FindName('FoldCorner')
-$window.Add_KeyDown({ param($s,$e) if ($e.Key -eq 'Escape') { Close-VideoCard } })
 
 # ---------- 正面 ----------
 function Toggle-Task($cat, $task) {
@@ -641,14 +586,15 @@ function New-TaskRow($cat, $task) {
     $titleTb.Cursor = [Windows.Input.Cursors]::Hand; $titleTb.Tag = $pair
     $titleTb.TextTrimming = 'CharacterEllipsis'; $titleTb.MaxWidth = 340
     $hasVideo = $script:fitnessVideos.ContainsKey([string]$task.title)
-    $titleTb.ToolTip = $(if ($acidNight) { '洁面后水杨酸棉片只擦不敷：额头、鼻子、下巴，再涂大宝按压上脸。脸颊红或刺痛就避开脸颊和鼻翼。' } elseif ($hasVideo) { '点一下看动作要点和视频' } elseif ($task.note) { [string]$task.note } else { [string]$task.title })
+    $titleTb.ToolTip = $(if ($acidNight) { '洁面后水杨酸棉片只擦不敷：额头、鼻子、下巴，再涂大宝按压上脸。脸颊红或刺痛就避开脸颊和鼻翼。' } elseif ($hasVideo) { "点一下打开视频：$($script:fitnessVideos[[string]$task.title].title) $($script:fitnessVideos[[string]$task.title].dur)`n$($script:fitnessVideos[[string]$task.title].tip)" } elseif ($task.note) { [string]$task.note } else { [string]$task.title })
     if ($task.done) {
         $titleTb.Foreground = Brush '#B5B2A6'
         $titleTb.TextDecorations = [Windows.TextDecorations]::Strikethrough
     }
     $titleTb.Add_MouseLeftButtonDown({ param($s,$e)
-        if ($script:fitnessVideos.ContainsKey([string]$s.Tag.task.title)) { Show-VideoCard $s $s.Tag.task }
-        else { Toggle-Task $s.Tag.cat $s.Tag.task }
+        if ($script:fitnessVideos.ContainsKey([string]$s.Tag.task.title)) {
+            try { Start-Process $script:fitnessVideos[[string]$s.Tag.task.title].url } catch { Write-ErrorLog 'open-video' $_ }
+        } else { Toggle-Task $s.Tag.cat $s.Tag.task }
     })
     [void]$titlePanel.Children.Add($titleTb)
     if ($hasVideo) {
@@ -657,8 +603,8 @@ function New-TaskRow($cat, $task) {
         $arrowTb.Margin = [Windows.Thickness]::new(5,0,0,0)
         $arrowTb.Cursor = [Windows.Input.Cursors]::Hand
         $arrowTb.Tag = $pair
-        $arrowTb.ToolTip = '点一下看动作要点和视频'
-        $arrowTb.Add_MouseLeftButtonDown({ param($s,$e) Show-VideoCard $s $s.Tag.task })
+        $arrowTb.ToolTip = '点一下打开视频'
+        $arrowTb.Add_MouseLeftButtonDown({ param($s,$e) try { Start-Process $script:fitnessVideos[[string]$s.Tag.task.title].url } catch { Write-ErrorLog 'open-video' $_ } })
         [void]$titlePanel.Children.Add($arrowTb)
     }
     if ($task.kind -eq 'water') {
@@ -810,7 +756,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v20" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v21" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
