@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV21')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV22')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,7 +28,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 21
+$script:appVersion = 22
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -260,12 +260,32 @@ function Save-History {
     }
     [ordered]@{ days = $days } | ConvertTo-Json -Depth 6 | Set-Content -Path $historyPath -Encoding UTF8
 }
+function Get-TodayFitnessTitles {
+    # v22: 体态健身格只推今天要练的。周二/周五腿臀抗阻, 其余日子体态二选一, 周日恢复
+    $today = Get-Date
+    $key = $today.ToString('yyyy-MM-dd')
+    if ($key -eq '2026-12-30') { return @('热身：原地踏步摆臂1分钟','B1 墙面推撑 8次×2组','B2 坐床沿起立 8次×2组') }
+    if ($key -eq '2026-12-31') { return @('热身：原地踏步摆臂1分钟','A 欧阳春晓翼状肩胛8分钟','B1 墙面推撑 8次×2组') }
+    switch ([int]$today.DayOfWeek) {
+        2 { return @('热身：原地踏步摆臂1分钟','B2 坐床沿起立 8次×2组','B3 床上臀桥 10次×2组','B4 扶墙提踵 12次×2组') }
+        5 { return @('热身：原地踏步摆臂1分钟','B2 坐床沿起立 8次×2组','B3 床上臀桥 10次×2组','B4 扶墙提踵 12次×2组') }
+        0 { return @('热身：原地踏步摆臂1分钟','B4 扶墙提踵 12次×2组') }
+        default { return @('热身：原地踏步摆臂1分钟','A 欧阳春晓翼状肩胛8分钟','B1 墙面推撑 8次×2组') }
+    }
+}
+function Is-TaskShownToday($cat, $task) {
+    if ([int]$cat.slot -ne 2) { return $true }
+    if (-not $script:fitnessVideos.ContainsKey([string]$task.title)) { return $true }
+    return (Get-TodayFitnessTitles) -contains [string]$task.title
+}
 function Get-CatScore($cat) {
     # 返回 planned(计划件数) 和 score(完成折算件数, 喝水按 count/3)
     $planned = 0; $score = 0.0
     if ($cat.enabled) {
         $choicePlanned = $false; $aDone = $false; $bTotal = 0; $bDone = 0
         foreach ($t in $cat.tasks) {
+            if (-not (Is-TaskShownToday $cat $t)) { continue }
+            if ([string]$t.title -eq 'B4 扶墙提踵 12次×2组') { continue }
             if ($t.kind -eq 'choice' -or $t.kind -eq 'choiceB') {
                 # A/B 二选一: 整组只算一件; A 做完算满, B 四件做几件算几分之几, 取高者不叠加
                 if (-not $choicePlanned) { $planned++; $choicePlanned = $true }
@@ -708,7 +728,15 @@ function New-Cell($cat) {
     $dot.Background = Brush $script:accentColors[[int]$cat.slot]
     $dot.HorizontalAlignment = 'Left'; $dot.VerticalAlignment = 'Center'
     [void]$head.Children.Add($dot)
-    $titleTb = New-Text ([string]$cat.title) 16 $script:titleColors[[int]$cat.slot] $true
+    $cellTitle = [string]$cat.title
+    if ([int]$cat.slot -eq 2) {
+        $dow = [int](Get-Date).DayOfWeek
+        if ((Get-Date).ToString('yyyy-MM-dd') -eq '2026-12-30') { $cellTitle = '体态健身 · 今天' }
+        elseif ($dow -eq 2 -or $dow -eq 5) { $cellTitle = '体态健身 · 今天腿臀' }
+        elseif ($dow -eq 0) { $cellTitle = '体态健身 · 恢复日' }
+        else { $cellTitle = '体态健身 · 今天体态' }
+    }
+    $titleTb = New-Text $cellTitle 16 $script:titleColors[[int]$cat.slot] $true
     $titleTb.Margin = [Windows.Thickness]::new(16,0,0,0)
     $titleTb.MaxWidth = 340; $titleTb.TextTrimming = 'CharacterEllipsis'
     [void]$head.Children.Add($titleTb)
@@ -721,6 +749,7 @@ function New-Cell($cat) {
     [void]$head.Children.Add($plus)
     [void]$stack.Children.Add($head)
     foreach ($task in $cat.tasks) {
+        if (-not (Is-TaskShownToday $cat $task)) { continue }
         [void]$stack.Children.Add((New-TaskRow $cat $task))
     }
     if ($script:addingCat -eq $cat) {
@@ -756,7 +785,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v21" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v22" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
