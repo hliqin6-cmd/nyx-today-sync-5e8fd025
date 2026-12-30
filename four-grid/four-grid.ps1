@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV25')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV26')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,7 +28,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 25
+$script:appVersion = 26
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -436,7 +436,19 @@ function Sync-RemotePlan([int]$slotNum, [string]$slotTitle, $urls, [string]$pref
         foreach ($u in $urls) {
             try { $plan = [Text.Encoding]::UTF8.GetString((Download-Bytes "$u`?t=$stamp")) | ConvertFrom-Json; break } catch {}
         }
-        if ($null -eq $plan -or [string]$plan.date -ne (TodayStr)) { return $false }
+        if ($null -eq $plan) { return $false }
+        if ([string]$plan.date -ne (TodayStr)) {
+            # 计划不是今天(未来或过期): 清掉本地已应用的该前缀任务, 免得残留;
+            # 只删该前缀, 她手动任务/其他前缀/历史打勾记录不动
+            $stale = @($slot3.tasks | Where-Object { ([string]$_.id) -like ($prefix + '-*') })
+            if ($stale.Count -lt 1) { return $false }
+            $kept = New-Object System.Collections.ArrayList
+            foreach ($t in @($slot3.tasks | Where-Object { ([string]$_.id) -notlike ($prefix + '-*') })) { [void]$kept.Add($t) }
+            $slot3.tasks = $kept
+            Save-All
+            try { if ($null -ne $frontPanel -and -not $script:showingBack) { Render-Front } } catch { Write-ErrorLog 'RemotePlan-Render' $_ }
+            return $true
+        }
         $remote = @($plan.tasks)
         if ($remote.Count -lt 1 -or $remote.Count -gt 4) { return $false }
         $clean = @()
@@ -812,7 +824,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v25" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v26" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
