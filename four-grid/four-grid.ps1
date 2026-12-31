@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV29')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV30')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,7 +28,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 29
+$script:appVersion = 30
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -682,7 +682,7 @@ function Toggle-Task($cat, $task) {
     Save-All
     Render-Front
 }
-function New-TaskRow($cat, $task) {
+function New-TaskRow($cat, $task, [double]$titleMaxWidth = 340) {
     $row = [Windows.Controls.Grid]::new()
     $row.Margin = [Windows.Thickness]::new(0,4,0,4)
     $row.Background = [Windows.Media.Brushes]::Transparent
@@ -719,7 +719,7 @@ function New-TaskRow($cat, $task) {
     if ($acidNight) { $displayTitle = '酸夜：擦T区+涂大宝' }
     $titleTb = New-Text $displayTitle 14 '#494840' $false
     $titleTb.Cursor = [Windows.Input.Cursors]::Hand; $titleTb.Tag = $pair
-    $titleTb.TextTrimming = 'CharacterEllipsis'; $titleTb.MaxWidth = 340
+    $titleTb.TextTrimming = 'CharacterEllipsis'; $titleTb.MaxWidth = $titleMaxWidth
     $hasVideo = $script:fitnessVideos.ContainsKey([string]$task.title)
     $titleTb.ToolTip = $(if ($acidNight) { '洁面后水杨酸棉片只擦不敷：额头、鼻子、下巴，再涂大宝按压上脸。脸颊红或刺痛就避开脸颊和鼻翼。' } elseif ($hasVideo) { "点一下打开视频：$($script:fitnessVideos[[string]$task.title].title) $($script:fitnessVideos[[string]$task.title].dur)`n$($script:fitnessVideos[[string]$task.title].tip)" } elseif ($task.note) { [string]$task.note } else { [string]$task.title })
     if ($task.done) {
@@ -863,9 +863,41 @@ function New-Cell($cat) {
     })
     [void]$head.Children.Add($plus)
     [void]$stack.Children.Add($head)
-    foreach ($task in $cat.tasks) {
-        if (-not (Is-TaskShownToday $cat $task)) { continue }
-        [void]$stack.Children.Add((New-TaskRow $cat $task))
+    $taskHost = $stack
+    if ([int]$cat.slot -eq 0) {
+        # v30: 日常格内部分两列(她确认效果图): 左生活、右三个签到, 中间无竖线靠留白;
+        # 纸面/格子尺寸/字号/行高全不变, 数据仍是 slot0 一个列表, 只改渲染分组
+        $cols = [Windows.Controls.Grid]::new()
+        foreach ($w in @(0, 40, 0)) {
+            $cd = [Windows.Controls.ColumnDefinition]::new()
+            if ($w -eq 0) { $cd.Width = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star) }
+            else { $cd.Width = [Windows.GridLength]::new($w) }
+            [void]$cols.ColumnDefinitions.Add($cd)
+        }
+        $leftStack = [Windows.Controls.StackPanel]::new()
+        $rightStack = [Windows.Controls.StackPanel]::new()
+        [Windows.Controls.Grid]::SetColumn($leftStack, 0); [void]$cols.Children.Add($leftStack)
+        [Windows.Controls.Grid]::SetColumn($rightStack, 2); [void]$cols.Children.Add($rightStack)
+        [void]$stack.Children.Add($cols)
+        $checkinIds = @('cliff-checkin', 'workbuddy-checkin', 'ppure-checkin')
+        foreach ($task in $cat.tasks) {
+            if (-not (Is-TaskShownToday $cat $task)) { continue }
+            if ($checkinIds -contains [string]$task.id) { continue }
+            [void]$leftStack.Children.Add((New-TaskRow $cat $task 140))
+        }
+        foreach ($cid in $checkinIds) {
+            foreach ($task in $cat.tasks) {
+                if ([string]$task.id -ne $cid) { continue }
+                if (-not (Is-TaskShownToday $cat $task)) { continue }
+                [void]$rightStack.Children.Add((New-TaskRow $cat $task 140))
+            }
+        }
+        $taskHost = $leftStack
+    } else {
+        foreach ($task in $cat.tasks) {
+            if (-not (Is-TaskShownToday $cat $task)) { continue }
+            [void]$stack.Children.Add((New-TaskRow $cat $task))
+        }
     }
     if ($script:addingCat -eq $cat) {
         $inputWrap = New-InlineInput '输入任务, 回车确定, Esc 取消'
@@ -884,7 +916,7 @@ function New-Cell($cat) {
             }
         })
         $tb.Add_Loaded({ param($s,$e) [void]$s.Focus() })
-        [void]$stack.Children.Add($inputWrap)
+        [void]$taskHost.Children.Add($inputWrap)
     }
     $border.Child = $stack
     [void]$cell.Children.Add($border)
@@ -900,7 +932,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v29" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v30" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
