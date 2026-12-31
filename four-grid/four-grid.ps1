@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV32')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV33')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -55,7 +55,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 32
+$script:appVersion = 33
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -132,6 +132,20 @@ function Apply-PaperOpacity {
     $op = Get-PaperOpacity
     try { if ($paper -and $paper.Background) { $paper.Background.Opacity = $op } } catch {}
     try { if ($foldCorner) { $foldCorner.Opacity = [Math]::Max(0.25, $op) } } catch {}
+    # 越透字越需要白光晕垫底, 只剩字时也要看得清(她2026-12-31指出)
+    try {
+        $halo = [Math]::Max(0.0, 0.95 - $op)
+        foreach ($panel in @($frontPanel, $backPanel)) {
+            if ($null -eq $panel) { continue }
+            if ($halo -le 0.05) { $panel.Effect = $null }
+            else {
+                $fx = [Windows.Media.Effects.DropShadowEffect]::new()
+                $fx.Color = [Windows.Media.Colors]::White
+                $fx.ShadowDepth = 0; $fx.BlurRadius = 7; $fx.Opacity = [Math]::Min(1.0, $halo + 0.25)
+                $panel.Effect = $fx
+            }
+        }
+    } catch {}
 }
 function TodayStr { (Get-Date).ToString('yyyy-MM-dd') }
 
@@ -711,6 +725,7 @@ Apply-PaperOpacity
 $frontPanel = $window.FindName('FrontPanel')
 $backPanel = $window.FindName('BackPanel')
 $foldCorner = $window.FindName('FoldCorner')
+Apply-PaperOpacity
 
 # ---------- 正面 ----------
 function Toggle-Task($cat, $task) {
@@ -978,7 +993,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v32" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v33" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
@@ -1050,20 +1065,20 @@ function Render-Back {
         $swatch = [Windows.Controls.Border]::new()
         $swatch.Width = 11; $swatch.Height = 11
         $swatch.CornerRadius = [Windows.CornerRadius]::new(3)
-        $swatch.Background = Brush $script:slotColors[[int]$cat.slot]
+        $swatch.Background = Brush @('#7FA06F','#C97E76','#C2A35E','#7E97B0')[[int]$cat.slot]
         $swatch.Margin = [Windows.Thickness]::new(0,0,5,0)
         $swatch.VerticalAlignment = 'Center'
         [void]$legend.Children.Add($swatch)
         $name = [string]$cat.title
         if ([int]$cat.slot -eq 1) { $name = '项目 · 公众号' }
-        $nameTb = New-Text $name 12 '#969388' $false
+        $nameTb = New-Text $name 12 '#6E6A5E' $false
         $nameTb.Margin = [Windows.Thickness]::new(0,0,16,0)
         [void]$legend.Children.Add($nameTb)
     }
     $trendKey = New-Text '— 7日趋势' 12 '#788A78' $false
     $trendKey.Margin = [Windows.Thickness]::new(0,0,16,0)
     [void]$legend.Children.Add($trendKey)
-    [void]$legend.Children.Add((New-Text '柱高 = 那天完成程度' 12 '#B5B2A6' $false))
+    [void]$legend.Children.Add((New-Text '柱高 = 那天完成程度' 12 '#6E6A5E' $false))
     [void]$backPanel.Children.Add($legend)
     # 图表区: 30 根细柱(一天一根, 整合分段) + 7日均线
     $chartW = 952.0; $plotH = 340.0; $barW = 12.0
@@ -1083,7 +1098,7 @@ function Render-Back {
         if ($isToday) {
             $todayBg = [Windows.Controls.Border]::new()
             $todayBg.Width = $pitch - 4; $todayBg.Height = $plotH
-            $todayBg.Background = Brush '#F0EDE4'
+            $todayBg.Background = Brush '#FFFFFF'; $todayBg.Opacity = 0.35
             $todayBg.CornerRadius = [Windows.CornerRadius]::new(8)
             [Windows.Controls.Canvas]::SetLeft($todayBg, $cx - ($pitch - 4) / 2)
             [Windows.Controls.Canvas]::SetTop($todayBg, 0)
@@ -1092,7 +1107,7 @@ function Render-Back {
         # 极淡的整高轨道: 没记录的日子只剩它, 不画假的 0 柱
         $track = [Windows.Controls.Border]::new()
         $track.Width = $barW; $track.Height = $plotH
-        $track.Background = Brush '#EEECE5'; $track.Opacity = 0.55
+        $track.Background = Brush '#FFFFFF'; $track.Opacity = 0.22
         $track.CornerRadius = [Windows.CornerRadius]::new(4)
         [Windows.Controls.Canvas]::SetLeft($track, $cx - $barW / 2)
         [Windows.Controls.Canvas]::SetTop($track, 0)
@@ -1127,7 +1142,7 @@ function Render-Back {
                     if ($segH -lt 2) { $segH = 2 }
                     $seg = [Windows.Controls.Border]::new()
                     $seg.Width = $barW; $seg.Height = $segH
-                    $seg.Background = Brush $script:slotColors[$sIdx]
+                    $seg.Background = Brush @('#7FA06F','#C97E76','#C2A35E','#7E97B0')[$sIdx]
                     $seg.CornerRadius = [Windows.CornerRadius]::new(3,3,0,0)
                     [void]$inner.Children.Add($seg)
                 }

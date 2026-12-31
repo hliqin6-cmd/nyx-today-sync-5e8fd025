@@ -1,7 +1,7 @@
 {
-  "version": 32,
+  "version": 33,
   "file": "four-grid.ps1",
-  "sha256": "e2131f7649c4b38d3284b6c10cea68da6ac2930f4dedc64ddcd8317d4cf0ff1c",
-  "signature": "BMk6YohVLPNpd6V9RU7ihfLtKivNLgfqwUEiHf3M4a9v1K2vK8gtJVDopFWIIbe+zMJUC6B3hTCtJlbE7l1JDQMGtU7C+oyEfJHCZrXzpFX0RiVn9A1VOhlL0oiHAauzRv1uMAdIybXQ8oxilMfbaUsG2VfC4uZeKcYSIB0PWF21hAtuoPS7TuIp9LvmL+gPVfvfGHwqe4tJ57GwJeLi0gIz4IdPdOa8L5rjP+G+UwExeBsfpJfPkeyKe+m4nCUWU2OgicUGl2ChY1Fa4tw4/EX6OhFu4I85h+5sDf7XDlbSdrA6QWYKEblswEZfQSiHLy7zB3R+AkrwzMgOLbwu4A==",
-  "notes": "Nyx desktop four-grid v32"
+  "sha256": "bd7b94f191af790ddbe532e56aded1ccd72b1f6bd70ac562c992ff31fb55bb89",
+  "signature": "L3NHqDtI50DfmAwXj5H1DKnLdgepzjYgsmZMEVM6i3JT9+BmGJvEp+/KrUlYojiE+15QDndsAuQpq5D/QypL6C6nhoeBGeWmBSQYp1orrCoz6uvCLxUORc/bdJeUwbxtzA+LWbeH5FRYQ0QQM2CQx4VaUg4HDyFZ6alF/zTYNqPrEsPh/p+RUrOuafWv1kRLzXA49lxHGO0eGBoD6pmyF1ZN2gGwzy+/tWABUq8L1TU4237Xabu/OTrOY6iSuPC2DyUVzm2UbrKIIkgcfry0W7VESF6RKrDkop5Re/hagIOW8Y+pstSDVOpQ5IC3fACImDmOvtvzJTK6Z6bvYkNYEQ==",
+  "notes": "Nyx desktop four-grid v33"
 }
