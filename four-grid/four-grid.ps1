@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV27')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV28')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,7 +28,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 27
+$script:appVersion = 28
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -214,6 +214,27 @@ function Migrate-CheckinTasks($cats) {
         foreach ($nt in $missing) { [void]$slot0.tasks.Add($nt) }
     }
 }
+function New-PpureCheckinTask {
+    # v28: 项目格「Muse额度签到」(她2026-12-31要求加进项目栏, 每日更新);
+    # recurring 每日任务: Process-CrossDay 跨天保留行并重置 done, 每天重新打勾
+    $t = New-TaskObj 'Muse额度签到' $true 'check' 'Telegram 的 Ppure Store Bot 里点签到，漏签重算。免费领取暂停中，不要买次数。'
+    $t.id = 'ppure-checkin'
+    return $t
+}
+function Migrate-PpureCheckinTask($cats) {
+    # v28: 项目格没有这行就补上(插在公众号行之后, 找不到加到末尾); 已有就不动, 保留她的打勾
+    $slot1 = $cats | Where-Object { [int]$_.slot -eq 1 } | Select-Object -First 1
+    if (-not $slot1) { return }
+    foreach ($tk in $slot1.tasks) {
+        if (([string]$tk.id) -eq 'ppure-checkin' -or ([string]$tk.title) -eq 'Muse额度签到') { return }
+    }
+    $gzhIdx = -1
+    for ($i = 0; $i -lt $slot1.tasks.Count; $i++) {
+        if (([string]$slot1.tasks[$i].title) -eq '公众号') { $gzhIdx = $i; break }
+    }
+    if ($gzhIdx -ge 0) { $slot1.tasks.Insert($gzhIdx + 1, (New-PpureCheckinTask)) }
+    else { [void]$slot1.tasks.Add((New-PpureCheckinTask)) }
+}
 function New-DefaultCats {
     $cats = New-Object System.Collections.ArrayList
     $daily = New-CatObj 0 '日常' '' $true
@@ -224,6 +245,7 @@ function New-DefaultCats {
     [void]$cats.Add($daily)
     $project = New-CatObj 1 '项目' '' $true
     [void]$project.tasks.Add((New-TaskObj '公众号' $true 'check'))
+    [void]$project.tasks.Add((New-PpureCheckinTask))
     [void]$cats.Add($project)
     [void]$cats.Add((New-FitnessCat))
     [void]$cats.Add((New-IeltsCat))
@@ -285,6 +307,7 @@ function Load-Data {
                 Migrate-WinterTasks $script:cats
                 Migrate-RestoreFitnessNames $script:cats
                 Migrate-CheckinTasks $script:cats
+                Migrate-PpureCheckinTask $script:cats
             }
         } catch { $script:cats = New-DefaultCats; $script:dataDate = TodayStr }
     }
@@ -857,7 +880,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v27" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v28" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
