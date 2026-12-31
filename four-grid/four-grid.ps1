@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV33')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV34')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -55,7 +55,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 33
+$script:appVersion = 34
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -132,20 +132,7 @@ function Apply-PaperOpacity {
     $op = Get-PaperOpacity
     try { if ($paper -and $paper.Background) { $paper.Background.Opacity = $op } } catch {}
     try { if ($foldCorner) { $foldCorner.Opacity = [Math]::Max(0.25, $op) } } catch {}
-    # 越透字越需要白光晕垫底, 只剩字时也要看得清(她2026-12-31指出)
-    try {
-        $halo = [Math]::Max(0.0, 0.95 - $op)
-        foreach ($panel in @($frontPanel, $backPanel)) {
-            if ($null -eq $panel) { continue }
-            if ($halo -le 0.05) { $panel.Effect = $null }
-            else {
-                $fx = [Windows.Media.Effects.DropShadowEffect]::new()
-                $fx.Color = [Windows.Media.Colors]::White
-                $fx.ShadowDepth = 0; $fx.BlurRadius = 7; $fx.Opacity = [Math]::Min(1.0, $halo + 0.25)
-                $panel.Effect = $fx
-            }
-        }
-    } catch {}
+    try { foreach ($panel in @($frontPanel, $backPanel)) { if ($panel) { $panel.Effect = $null } } } catch {}
 }
 function TodayStr { (Get-Date).ToString('yyyy-MM-dd') }
 
@@ -773,7 +760,7 @@ function New-TaskRow($cat, $task, [double]$titleMaxWidth = 340) {
     $displayTitle = [string]$task.title
     $acidNight = ($displayTitle -eq '涂大宝') -and ((Get-Date).DayOfWeek -in @([DayOfWeek]::Tuesday, [DayOfWeek]::Friday))
     if ($acidNight) { $displayTitle = '酸夜：擦T区+涂大宝' }
-    $titleTb = New-Text $displayTitle 14 '#494840' $false
+    $titleTb = New-Text $displayTitle 14 $(if ((Get-PaperOpacity) -lt 0.6) { '#33302A' } else { '#494840' }) $false
     $titleTb.Cursor = [Windows.Input.Cursors]::Hand; $titleTb.Tag = $pair
     $titleTb.TextTrimming = 'CharacterEllipsis'; $titleTb.MaxWidth = $titleMaxWidth
     $hasVideo = $script:fitnessVideos.ContainsKey([string]$task.title)
@@ -822,7 +809,16 @@ function New-TaskRow($cat, $task, [double]$titleMaxWidth = 340) {
     $row.Tag = $del
     $row.Add_MouseEnter({ param($s,$e) $s.Tag.Opacity = 0.95 })
     $row.Add_MouseLeave({ param($s,$e) $s.Tag.Opacity = 0.22 })
-    return $row
+    # 越透, 每行后面垫一条半透明白胶囊托住字, 纸面本身保持透明(她2026-12-31说光晕怪)
+    $pill = [Windows.Controls.Border]::new()
+    $pill.CornerRadius = [Windows.CornerRadius]::new(9)
+    $pill.Padding = [Windows.Thickness]::new(8,1,4,1)
+    $pill.Margin = [Windows.Thickness]::new(-8,0,-4,0)
+    $pillBg = Brush '#FFFFFF'
+    $pillBg.Opacity = [Math]::Min(0.62, (1.0 - (Get-PaperOpacity)) * 0.68)
+    $pill.Background = $pillBg
+    $pill.Child = $row
+    return $pill
 }
 function New-Cell($cat) {
     $cell = [Windows.Controls.Grid]::new()
@@ -993,7 +989,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v33" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v34" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
