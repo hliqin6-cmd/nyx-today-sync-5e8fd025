@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV26')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV27')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,7 +28,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 26
+$script:appVersion = 27
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -183,10 +183,42 @@ function New-IeltsCat {
     [void]$cat.tasks.Add($shot)
     return $cat
 }
+function New-CheckinTasks {
+    # v27: 日常格两行签到(她2026-12-31要求加进日常栏); id 固定, 迁移和去重都认它
+    $cliff = New-TaskObj 'CLIFF签到' $true 'check' '每天约11:33 Nyx先问电脑打开没，你说打开了她再签。签上后自己打勾。'
+    $cliff.id = 'cliff-checkin'
+    $wb = New-TaskObj 'WorkBuddy签到' $true 'check' '桌面客户端点头像→Buddy加油站/签到领积分，自己点。积分当月有效，月底清零。'
+    $wb.id = 'workbuddy-checkin'
+    return @($cliff, $wb)
+}
+function Migrate-CheckinTasks($cats) {
+    # v27: 日常格没有这两行就补上(插在喝水行之后, 找不到喝水加到末尾); 已有就不动, 保留她的打勾
+    $slot0 = $cats | Where-Object { [int]$_.slot -eq 0 } | Select-Object -First 1
+    if (-not $slot0) { return }
+    $missing = New-Object System.Collections.ArrayList
+    foreach ($nt in (New-CheckinTasks)) {
+        $exists = $false
+        foreach ($tk in $slot0.tasks) {
+            if (([string]$tk.id) -eq $nt.id -or ([string]$tk.title) -eq $nt.title) { $exists = $true; break }
+        }
+        if (-not $exists) { [void]$missing.Add($nt) }
+    }
+    if ($missing.Count -eq 0) { return }
+    $waterIdx = -1
+    for ($i = 0; $i -lt $slot0.tasks.Count; $i++) {
+        if (([string]$slot0.tasks[$i].kind) -eq 'water' -or ([string]$slot0.tasks[$i].title) -like '喝水*') { $waterIdx = $i; break }
+    }
+    if ($waterIdx -ge 0) {
+        for ($j = $missing.Count - 1; $j -ge 0; $j--) { $slot0.tasks.Insert($waterIdx + 1, $missing[$j]) }
+    } else {
+        foreach ($nt in $missing) { [void]$slot0.tasks.Add($nt) }
+    }
+}
 function New-DefaultCats {
     $cats = New-Object System.Collections.ArrayList
     $daily = New-CatObj 0 '日常' '' $true
     [void]$daily.tasks.Add((New-TaskObj '喝水 1500ml' $true 'water'))
+    foreach ($ct in (New-CheckinTasks)) { [void]$daily.tasks.Add($ct) }
     [void]$daily.tasks.Add((New-TaskObj '涂大宝' $true 'check'))
     [void]$daily.tasks.Add((New-TaskObj '晚上喝镁' $true 'check'))
     [void]$cats.Add($daily)
@@ -252,6 +284,7 @@ function Load-Data {
                 $script:cats = $loaded
                 Migrate-WinterTasks $script:cats
                 Migrate-RestoreFitnessNames $script:cats
+                Migrate-CheckinTasks $script:cats
             }
         } catch { $script:cats = New-DefaultCats; $script:dataDate = TodayStr }
     }
@@ -824,7 +857,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v26" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v27" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
