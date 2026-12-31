@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV28')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV29')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,7 +28,7 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 28
+$script:appVersion = 29
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -215,37 +215,57 @@ function Migrate-CheckinTasks($cats) {
     }
 }
 function New-PpureCheckinTask {
-    # v28: 项目格「Muse额度签到」(她2026-12-31要求加进项目栏, 每日更新);
+    # v28 加进项目栏, v29 她2026-12-31选定挪到日常栏和另外两个签到放一起;
     # recurring 每日任务: Process-CrossDay 跨天保留行并重置 done, 每天重新打勾
     $t = New-TaskObj 'Muse额度签到' $true 'check' 'Telegram 的 Ppure Store Bot 里点签到，漏签重算。免费领取暂停中，不要买次数。'
     $t.id = 'ppure-checkin'
     return $t
 }
 function Migrate-PpureCheckinTask($cats) {
-    # v28: 项目格没有这行就补上(插在公众号行之后, 找不到加到末尾); 已有就不动, 保留她的打勾
+    # v29: 「Muse额度签到」挪到日常格和 CLIFF/WorkBuddy 签到放一起(她2026-12-31选定)。
+    # 目标: 日常格有且仅有一行 ppure-checkin、项目格没有。兼容没升v27/v28、升了v27、升了v28:
+    # 项目有就整行移过去(保留 done/id); 两边都有保留日常的删项目的; 都没有日常补新行; 只有日常不动。
+    $slot0 = $cats | Where-Object { [int]$_.slot -eq 0 } | Select-Object -First 1
     $slot1 = $cats | Where-Object { [int]$_.slot -eq 1 } | Select-Object -First 1
-    if (-not $slot1) { return }
-    foreach ($tk in $slot1.tasks) {
-        if (([string]$tk.id) -eq 'ppure-checkin' -or ([string]$tk.title) -eq 'Muse额度签到') { return }
+    if (-not $slot0) { return }
+    $isPpure = { param($tk) (([string]$tk.id) -eq 'ppure-checkin' -or ([string]$tk.title) -eq 'Muse额度签到') }
+    $inDaily = $null
+    foreach ($tk in $slot0.tasks) { if (& $isPpure $tk) { $inDaily = $tk; break } }
+    $inProject = $null
+    if ($slot1) { foreach ($tk in $slot1.tasks) { if (& $isPpure $tk) { $inProject = $tk; break } } }
+    if ($inDaily) {
+        if ($inProject) { $slot1.tasks.Remove($inProject) }
+        return
     }
-    $gzhIdx = -1
-    for ($i = 0; $i -lt $slot1.tasks.Count; $i++) {
-        if (([string]$slot1.tasks[$i].title) -eq '公众号') { $gzhIdx = $i; break }
+    $row = $inProject
+    if ($row) { $slot1.tasks.Remove($row) } else { $row = New-PpureCheckinTask }
+    # 插入位置: WorkBuddy签到之后 > CLIFF签到之后 > 喝水之后 > 末尾
+    $anchorIdx = -1
+    foreach ($anchor in @(@('workbuddy-checkin', 'WorkBuddy签到'), @('cliff-checkin', 'CLIFF签到'))) {
+        for ($i = 0; $i -lt $slot0.tasks.Count; $i++) {
+            if (([string]$slot0.tasks[$i].id) -eq $anchor[0] -or ([string]$slot0.tasks[$i].title) -eq $anchor[1]) { $anchorIdx = $i; break }
+        }
+        if ($anchorIdx -ge 0) { break }
     }
-    if ($gzhIdx -ge 0) { $slot1.tasks.Insert($gzhIdx + 1, (New-PpureCheckinTask)) }
-    else { [void]$slot1.tasks.Add((New-PpureCheckinTask)) }
+    if ($anchorIdx -lt 0) {
+        for ($i = 0; $i -lt $slot0.tasks.Count; $i++) {
+            if (([string]$slot0.tasks[$i].kind) -eq 'water' -or ([string]$slot0.tasks[$i].title) -like '喝水*') { $anchorIdx = $i; break }
+        }
+    }
+    if ($anchorIdx -ge 0) { $slot0.tasks.Insert($anchorIdx + 1, $row) }
+    else { [void]$slot0.tasks.Add($row) }
 }
 function New-DefaultCats {
     $cats = New-Object System.Collections.ArrayList
     $daily = New-CatObj 0 '日常' '' $true
     [void]$daily.tasks.Add((New-TaskObj '喝水 1500ml' $true 'water'))
     foreach ($ct in (New-CheckinTasks)) { [void]$daily.tasks.Add($ct) }
+    [void]$daily.tasks.Add((New-PpureCheckinTask))
     [void]$daily.tasks.Add((New-TaskObj '涂大宝' $true 'check'))
     [void]$daily.tasks.Add((New-TaskObj '晚上喝镁' $true 'check'))
     [void]$cats.Add($daily)
     $project = New-CatObj 1 '项目' '' $true
     [void]$project.tasks.Add((New-TaskObj '公众号' $true 'check'))
-    [void]$project.tasks.Add((New-PpureCheckinTask))
     [void]$cats.Add($project)
     [void]$cats.Add((New-FitnessCat))
     [void]$cats.Add((New-IeltsCat))
@@ -880,7 +900,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v28" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v29" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
