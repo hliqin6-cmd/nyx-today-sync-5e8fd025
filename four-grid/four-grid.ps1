@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV31')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV32')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -55,7 +55,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 31
+$script:appVersion = 32
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -123,6 +123,16 @@ function Write-ErrorLog([string]$where, $err) {
     } catch {}
 }
 function Brush([string]$hex) { [Windows.Media.BrushConverter]::new().ConvertFromString($hex) }
+# 纸面透明度: 只透纸和格子背景, 字不透(她2026-12-31定版可调, 含只剩字)
+function Get-PaperOpacity {
+    if ($script:settings -and $null -ne $script:settings.paperOpacity) { return [double]$script:settings.paperOpacity }
+    return 1.0
+}
+function Apply-PaperOpacity {
+    $op = Get-PaperOpacity
+    try { if ($paper -and $paper.Background) { $paper.Background.Opacity = $op } } catch {}
+    try { if ($foldCorner) { $foldCorner.Opacity = [Math]::Max(0.25, $op) } } catch {}
+}
 function TodayStr { (Get-Date).ToString('yyyy-MM-dd') }
 
 # ---------- 数据 ----------
@@ -461,13 +471,15 @@ function Process-CrossDay {
     return $true
 }
 function Load-Settings {
-    $script:settings = [pscustomobject]@{ left = -1; top = -1; version = 0 }
+    $script:settings = [pscustomobject]@{ left = -1; top = -1; version = 0; paperOpacity = 1.0; autoStartOff = $false }
     if (Test-Path $settingsPath) {
         try {
             $raw = Get-Content $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($null -ne $raw.left) { $script:settings.left = [double]$raw.left }
             if ($null -ne $raw.top) { $script:settings.top = [double]$raw.top }
             if ($null -ne $raw.version) { $script:settings.version = [int]$raw.version }
+            if ($null -ne $raw.paperOpacity) { $script:settings.paperOpacity = [double]$raw.paperOpacity }
+            if ($null -ne $raw.autoStartOff) { $script:settings.autoStartOff = [bool]$raw.autoStartOff }
         } catch {}
     }
 }
@@ -694,6 +706,8 @@ $window.UseLayoutRounding = $true
 $window.SnapsToDevicePixels = $true
 $paperScale = $window.FindName('PaperScale')
 $paper.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5)
+Load-Settings
+Apply-PaperOpacity
 $frontPanel = $window.FindName('FrontPanel')
 $backPanel = $window.FindName('BackPanel')
 $foldCorner = $window.FindName('FoldCorner')
@@ -853,8 +867,13 @@ function New-Cell($cat) {
     [void]$cardGrad.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.ColorConverter]::ConvertFromString($script:topColors[[int]$cat.slot]), 0))
     [void]$cardGrad.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.ColorConverter]::ConvertFromString($script:tintColors[[int]$cat.slot]), 0.35))
     [void]$cardGrad.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.ColorConverter]::ConvertFromString($script:tintColors[[int]$cat.slot]), 1))
+    $cardGrad.Opacity = [Math]::Min(1.0, (Get-PaperOpacity) * 0.92 + 0.04)
+    if ((Get-PaperOpacity) -eq 0) { $cardGrad.Opacity = 0 }
     $border.Background = $cardGrad
-    $border.BorderBrush = Brush $script:borderColors[[int]$cat.slot]; $border.BorderThickness = [Windows.Thickness]::new(1)
+    $bb = Brush $script:borderColors[[int]$cat.slot]
+    $bb.Opacity = [Math]::Max(0.15, (Get-PaperOpacity))
+    if ((Get-PaperOpacity) -eq 0) { $bb.Opacity = 0.18 }
+    $border.BorderBrush = $bb; $border.BorderThickness = [Windows.Thickness]::new(1)
     $border.CornerRadius = [Windows.CornerRadius]::new(14)
     $border.Padding = [Windows.Thickness]::new(20)
     $cardShadow = [Windows.Media.Effects.DropShadowEffect]::new()
@@ -959,7 +978,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v31" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v32" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
@@ -1341,6 +1360,28 @@ $miUpdate.Add_Click({
         else { $script:tray.ShowBalloonTip(3000, 'Nyx 桌面四宫格', '这次没连上 GitHub, 先继续用当前版', [System.Windows.Forms.ToolTipIcon]::Info) }
     } catch {}
 })
+$miOpacity = [System.Windows.Forms.ToolStripMenuItem]::new('透明度')
+$opacityLevels = @(
+    @{ label = '不透明'; value = 1.0 }, @{ label = '轻透 85%'; value = 0.85 },
+    @{ label = '半透 70%'; value = 0.70 }, @{ label = '55%'; value = 0.55 },
+    @{ label = '40%'; value = 0.40 }, @{ label = '30%'; value = 0.30 },
+    @{ label = '20%'; value = 0.20 }, @{ label = '只剩字'; value = 0.0 }
+)
+foreach ($lv in $opacityLevels) {
+    $mi = [System.Windows.Forms.ToolStripMenuItem]::new($lv.label)
+    $mi.Tag = $lv.value
+    $mi.Checked = ([Math]::Abs((Get-PaperOpacity) - [double]$lv.value) -lt 0.01)
+    $mi.Add_Click({
+        param($sender, $e)
+        $script:settings.paperOpacity = [double]$sender.Tag
+        Save-Settings
+        Apply-PaperOpacity
+        Render-Front
+        foreach ($sub in $miOpacity.DropDownItems) { $sub.Checked = ([Math]::Abs((Get-PaperOpacity) - [double]$sub.Tag) -lt 0.01) }
+    })
+    [void]$miOpacity.DropDownItems.Add($mi)
+}
+[void]$trayMenu.Items.Add($miOpacity)
 $miAuto = $trayMenu.Items.Add('开机自动出现')
 $miAuto.Checked = (Get-AutoStart)
 $miAuto.Add_Click({
