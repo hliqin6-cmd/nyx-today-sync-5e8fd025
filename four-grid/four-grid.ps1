@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV30')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV31')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,7 +28,34 @@ $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
-$script:appVersion = 30
+# 开机自动出现: 注册到当前用户启动项(不用管理员权限), 托盘菜单可关
+$script:autoStartName = 'NyxDesktopFourGrid'
+function Get-AutoStart {
+    try { return $null -ne (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $script:autoStartName -ErrorAction Stop) }
+    catch { return $false }
+}
+function Set-AutoStart([bool]$on) {
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    try {
+        if ($on) {
+            $ps1 = Join-Path $scriptDir 'four-grid.ps1'
+            $cmd = 'powershell.exe -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $ps1 + '"'
+            Set-ItemProperty -Path $runKey -Name $script:autoStartName -Value $cmd
+        } else {
+            Remove-ItemProperty -Path $runKey -Name $script:autoStartName -ErrorAction SilentlyContinue
+        }
+    } catch {}
+}
+# 每次启动都把启动项刷新成当前路径(文件夹挪过位置也能开机出现); 她在托盘关掉后 settings 里记住, 不再自动加回
+$script:autoStartOff = $false
+try {
+    if (Test-Path $settingsPath) {
+        $st = Get-Content $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($st.autoStartOff) { $script:autoStartOff = $true }
+    }
+} catch {}
+if (-not $script:autoStartOff) { Set-AutoStart $true }
+$script:appVersion = 31
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -932,7 +959,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v30" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v31" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
@@ -1313,6 +1340,21 @@ $miUpdate.Add_Click({
         if ($r -eq 'latest') { $script:tray.ShowBalloonTip(3000, 'Nyx 桌面四宫格', "已经是最新版 v$($script:appVersion)", [System.Windows.Forms.ToolTipIcon]::Info) }
         else { $script:tray.ShowBalloonTip(3000, 'Nyx 桌面四宫格', '这次没连上 GitHub, 先继续用当前版', [System.Windows.Forms.ToolTipIcon]::Info) }
     } catch {}
+})
+$miAuto = $trayMenu.Items.Add('开机自动出现')
+$miAuto.Checked = (Get-AutoStart)
+$miAuto.Add_Click({
+    $now = -not (Get-AutoStart)
+    Set-AutoStart $now
+    $miAuto.Checked = $now
+    $script:autoStartOff = -not $now
+    try {
+        $st = @{}
+        if (Test-Path $settingsPath) { $st = Get-Content $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+        $st | Add-Member -NotePropertyName autoStartOff -NotePropertyValue $script:autoStartOff -Force
+        $st | ConvertTo-Json -Depth 5 | Set-Content -Path $settingsPath -Encoding UTF8
+    } catch {}
+    try { $script:tray.ShowBalloonTip(3000, 'Nyx 桌面四宫格', $(if ($now) { '已开: 以后开机自动出现' } else { '已关: 开机不再自动出现' }), [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
 })
 $miExit = $trayMenu.Items.Add('退出')
 $miExit.Add_Click({ Exit-App })
