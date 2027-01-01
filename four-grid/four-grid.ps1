@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV43')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV44')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -56,7 +56,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 43
+$script:appVersion = 44
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -99,6 +99,7 @@ $script:showingReview = $false  # v41 回顾页(背面内切换)
 $script:reviewDate = $null      # 回顾选中日期 yyyy-MM-dd
 $script:reviewExpanded = @{}    # 回顾页展开的格 slot -> $true
 $script:reviewDays = @{}        # 日期 -> 四格任务明细快照
+$script:calendarMonth = $null   # v44 CALENDAR 正在看的月份(该月1日), 默认本月
 $script:flipping = $false
 $script:addingCat = $null
 $script:editingTask = $null
@@ -1156,7 +1157,7 @@ function Render-Front {
         $sc = Get-CatScore $cat
         $totalPlanned += [int]$sc.planned; $totalScore += [double]$sc.score
     }
-    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v43" 11.5 $script:cInk2 $false
+    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v44" 11.5 $script:cInk2 $false
     $countTb.HorizontalAlignment = 'Right'; $countTb.VerticalAlignment = 'Bottom'
     $countTb.Margin = [Windows.Thickness]::new(0,0,0,6)
     [void]$head.Children.Add($countTb)
@@ -1224,6 +1225,252 @@ function Format-Score([double]$v) {
     if ([Math]::Abs($v - [Math]::Round($v)) -lt 0.05) { return [string][int][Math]::Round($v) }
     return $v.ToString('0.0')
 }
+
+# ---------- v44 CALENDAR: 按自然月记录的月历(她选定 Nyx 初版, 左月历右本月小结) ----------
+function Get-CalendarDayInfo($day) {
+    # 单日完成情况: review.json 有明细以明细为准(完成件数/任务数), 没有用 history 口径; 算不出 ratio=$null 不编造
+    $today = (Get-Date).Date
+    $dateStr = $day.ToString('yyyy-MM-dd')
+    $catScores = @($null, $null, $null, $null)
+    $planned = 0; $score = 0.0
+    if ($day -le $today -and $script:reviewDays.ContainsKey($dateStr)) {
+        foreach ($rc in @($script:reviewDays[$dateStr])) {
+            $slot = [int]$rc.slot
+            if ($slot -lt 0 -or $slot -gt 3) { continue }
+            $cp = @($rc.tasks).Count
+            $cs = 0.0
+            foreach ($t in @($rc.tasks)) { if ($t.done) { $cs += 1.0 } }
+            if ($cp -gt 0) { $catScores[$slot] = [pscustomobject]@{ planned = $cp; score = $cs } }
+            $planned += $cp; $score += $cs
+        }
+    } elseif ($day -le $today) {
+        $dayCats = Get-DayCats $dateStr
+        if ($null -ne $dayCats) {
+            for ($sIdx = 0; $sIdx -lt [Math]::Min(4, $dayCats.Count); $sIdx++) {
+                $dc = $dayCats[$sIdx]
+                if ([int]$dc.planned -le 0) { continue }
+                $catScores[$sIdx] = [pscustomobject]@{ planned = [int]$dc.planned; score = [double]$dc.score }
+                $planned += [int]$dc.planned; $score += [double]$dc.score
+            }
+        }
+    }
+    $ratio = $null
+    if ($planned -gt 0) { $ratio = [Math]::Min(1.0, $score / $planned) }
+    $tipLines = @("$($day.Month)月$($day.Day)日 · 周$($script:weekChars[[int]$day.DayOfWeek])")
+    if ($day -gt $today) { $tipLines += '还没到' }
+    elseif ($planned -gt 0) {
+        for ($slot = 0; $slot -lt 4; $slot++) {
+            if ($null -eq $catScores[$slot]) { continue }
+            $catName = ''
+            foreach ($cat in $script:cats) { if ([int]$cat.slot -eq $slot) { $catName = [string]$cat.title } }
+            if (-not $catName) { $catName = "分类$($slot + 1)" }
+            $tipLines += "$catName $(Format-Score ([double]$catScores[$slot].score))/$([int]$catScores[$slot].planned) 项"
+        }
+    } else { $tipLines += '这天没有记录' }
+    [pscustomobject]@{ date = $day; planned = $planned; score = $score; ratio = $ratio; cats = $catScores; tip = ($tipLines -join "`n") }
+}
+function Render-CalendarMonth($today) {
+    if ($null -eq $script:calendarMonth) { $script:calendarMonth = [DateTime]::new($today.Year, $today.Month, 1) }
+    $month = ([DateTime]$script:calendarMonth).Date
+    $month = [DateTime]::new($month.Year, $month.Month, 1)
+    $script:calendarMonth = $month
+    $daysInMonth = [DateTime]::DaysInMonth($month.Year, $month.Month)
+    $monthEn = @('J A N U A R Y','F E B R U A R Y','M A R C H','A P R I L','M A Y','J U N E','J U L Y','A U G U S T','S E P T E M B E R','O C T O B E R','N O V E M B E R','D E C E M B E R')[$month.Month - 1]
+    # 先算整月数据与本月小结(分母只算已记录天, 月初不难看)
+    $infos = @{}
+    $recordedDays = 0; $sumPlanned = 0; $sumScore = 0.0
+    $catPlanned = @(0, 0, 0, 0); $catScore = @(0.0, 0.0, 0.0, 0.0)
+    for ($dNum = 1; $dNum -le $daysInMonth; $dNum++) {
+        $day = [DateTime]::new($month.Year, $month.Month, $dNum)
+        $info = Get-CalendarDayInfo $day
+        $infos[$dNum] = $info
+        if ($day -le $today -and $info.planned -gt 0) {
+            $recordedDays++; $sumPlanned += $info.planned; $sumScore += $info.score
+            for ($slot = 0; $slot -lt 4; $slot++) {
+                if ($null -ne $info.cats[$slot]) {
+                    $catPlanned[$slot] += [int]$info.cats[$slot].planned
+                    $catScore[$slot] += [double]$info.cats[$slot].score
+                }
+            }
+        }
+    }
+    # 左右布局: 左月历约1.5份, 右本月小结1份, 中间竖细线
+    $main = [Windows.Controls.Grid]::new()
+    foreach ($w in @(552.0, 40.0, 0.0)) {
+        $cd = [Windows.Controls.ColumnDefinition]::new()
+        if ($w -eq 0) { $cd.Width = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star) }
+        else { $cd.Width = [Windows.GridLength]::new($w) }
+        [void]$main.ColumnDefinitions.Add($cd)
+    }
+    $left = [Windows.Controls.StackPanel]::new()
+    # 标题行: ‹ 2027 年 1 月 JANUARY ›
+    $titleRow = [Windows.Controls.StackPanel]::new()
+    $titleRow.Orientation = 'Horizontal'
+    $titleRow.Margin = [Windows.Thickness]::new(0,0,0,12)
+    foreach ($arrow in @(@('‹', -1), @('›', 1))) {
+        $arrTb = New-Text $arrow[0] 16 $script:cInk2 $false
+        $arrTb.Cursor = [Windows.Input.Cursors]::Hand
+        $arrTb.Tag = [int]$arrow[1]
+        $arrTb.ToolTip = $(if ([int]$arrow[1] -lt 0) { '上个月' } else { '下个月' })
+        $arrTb.Add_MouseLeftButtonDown({ param($s,$e)
+            $script:calendarMonth = ([DateTime]$script:calendarMonth).AddMonths([int]$s.Tag)
+            Render-Back
+        })
+        if ([int]$arrow[1] -lt 0) {
+            $arrTb.Margin = [Windows.Thickness]::new(0,0,14,0)
+            [void]$titleRow.Children.Add($arrTb)
+            $monthTb = New-TextW "$($month.Year) 年 $($month.Month) 月" 18 $script:cInk 'SemiBold'
+            $monthTb.Margin = [Windows.Thickness]::new(0,0,14,0)
+            [void]$titleRow.Children.Add($monthTb)
+            $enTb = New-TextW $monthEn 9.5 $script:cInk2 'Medium'
+            $enTb.Margin = [Windows.Thickness]::new(0,0,14,0)
+            [void]$titleRow.Children.Add($enTb)
+        } else {
+            [void]$titleRow.Children.Add($arrTb)
+        }
+    }
+    [void]$left.Children.Add($titleRow)
+    # 星期行 + 月历格(周一起始, 固定6行不跳动)
+    $cellW = 73.7; $cellH = 59.0; $gap = 6.0
+    $wkCanvas = [Windows.Controls.Canvas]::new()
+    $wkCanvas.Width = 552; $wkCanvas.Height = 24
+    $dowLabels = @('M O N','T U E','W E D','T H U','F R I','S A T','S U N')
+    for ($c = 0; $c -lt 7; $c++) {
+        $lb = New-TextW $dowLabels[$c] 9.5 $script:cInk2 'Medium'
+        $lb.Width = $cellW; $lb.TextAlignment = 'Center'
+        [Windows.Controls.Canvas]::SetLeft($lb, $c * ($cellW + $gap))
+        [Windows.Controls.Canvas]::SetTop($lb, 0)
+        [void]$wkCanvas.Children.Add($lb)
+    }
+    [void]$left.Children.Add($wkCanvas)
+    $calCanvas = [Windows.Controls.Canvas]::new()
+    $calCanvas.Width = 552; $calCanvas.Height = 6 * $cellH + 5 * $gap
+    $firstDow = ([int]$month.DayOfWeek + 6) % 7
+    $heatCols = @('#DDD6C6','#B9B09A','#8A8271','#45413A')
+    for ($pos = 0; $pos -lt 42; $pos++) {
+        $col = $pos % 7; $rowI = [Math]::Floor($pos / 7)
+        $dNum = $pos - $firstDow + 1
+        $cell = [Windows.Controls.Border]::new()
+        $cell.Width = $cellW; $cell.Height = $cellH
+        $cell.CornerRadius = [Windows.CornerRadius]::new(3)
+        [Windows.Controls.Canvas]::SetLeft($cell, $col * ($cellW + $gap))
+        [Windows.Controls.Canvas]::SetTop($cell, $rowI * ($cellH + $gap))
+        if ($dNum -lt 1 -or $dNum -gt $daysInMonth) {
+            $cell.Background = [Windows.Media.Brushes]::Transparent
+            [void]$calCanvas.Children.Add($cell)
+            continue
+        }
+        $day = [DateTime]::new($month.Year, $month.Month, $dNum)
+        $info = $infos[$dNum]
+        $numColor = $script:cInk2
+        if ($day -gt $today) {
+            $cell.Background = Brush '#FCFAF6'
+            $cell.BorderBrush = Brush $script:cLine; $cell.BorderThickness = [Windows.Thickness]::new(1)
+            $numColor = $script:cInk3
+        } elseif ($day -eq $today) {
+            $cell.Background = Brush '#45413A'
+            $cell.BorderBrush = Brush $script:cPink; $cell.BorderThickness = [Windows.Thickness]::new(2)
+            $numColor = $script:cBase
+        } else {
+            if ($null -eq $info.ratio) { $cell.Background = Brush $heatCols[0] }
+            else {
+                $lvl = [Math]::Min(3, [int][Math]::Floor($info.ratio * 4))
+                if ($info.ratio -gt 0 -and $lvl -eq 0) { $lvl = 1 }
+                $cell.Background = Brush $heatCols[$lvl]
+                if ($lvl -ge 3) { $numColor = $script:cBase }
+            }
+            $cell.BorderBrush = Brush $script:cLineStrong; $cell.BorderThickness = [Windows.Thickness]::new(1)
+        }
+        $numTb = New-Text ([string]$dNum) 11 $numColor $false
+        $numTb.Margin = [Windows.Thickness]::new(8,5,0,0)
+        $numTb.HorizontalAlignment = 'Left'; $numTb.VerticalAlignment = 'Top'
+        $cell.Child = $numTb
+        $cell.ToolTip = $info.tip
+        # 点某天进回顾(回顾范围最近30天, 超出范围只看 tooltip 不下钻免得定位错日)
+        if ($day -le $today -and $day -ge $today.AddDays(-29)) {
+            $cell.Cursor = [Windows.Input.Cursors]::Hand
+            $cell.Tag = $day.ToString('yyyy-MM-dd')
+            $cell.Add_MouseLeftButtonDown({ param($s,$e) Open-Review ([string]$s.Tag) })
+        }
+        [void]$calCanvas.Children.Add($cell)
+    }
+    [void]$left.Children.Add($calCanvas)
+    # 图例: 一般/完成率≥80%/今天/还没到
+    $legend = [Windows.Controls.StackPanel]::new()
+    $legend.Orientation = 'Horizontal'
+    $legend.Margin = [Windows.Thickness]::new(0,14,0,0)
+    foreach ($lg in @(@('#B9B09A','一般'), @($script:cInk2,'完成率 ≥80%'), @($script:cPink,'今天'), @('#FCFAF6','还没到'))) {
+        $sw = [Windows.Controls.Border]::new()
+        $sw.Width = 10; $sw.Height = 10
+        $sw.Background = Brush $lg[0]
+        if ($lg[1] -eq '还没到') { $sw.BorderBrush = Brush $script:cLine; $sw.BorderThickness = [Windows.Thickness]::new(1) }
+        $sw.Margin = [Windows.Thickness]::new(0,0,6,0)
+        $sw.VerticalAlignment = 'Center'
+        [void]$legend.Children.Add($sw)
+        $lgTb = New-Text $lg[1] 11 $script:cInk2 $false
+        $lgTb.Margin = [Windows.Thickness]::new(0,0,20,0)
+        [void]$legend.Children.Add($lgTb)
+    }
+    [void]$left.Children.Add($legend)
+    [Windows.Controls.Grid]::SetColumn($left, 0)
+    [void]$main.Children.Add($left)
+    # 中间竖细线
+    $divider = [Windows.Shapes.Rectangle]::new()
+    $divider.Width = 1; $divider.Fill = Brush $script:cLine
+    $divider.HorizontalAlignment = 'Center'; $divider.VerticalAlignment = 'Stretch'
+    [Windows.Controls.Grid]::SetColumn($divider, 1)
+    [void]$main.Children.Add($divider)
+    # 右: 本月小结
+    $side = [Windows.Controls.StackPanel]::new()
+    [void]$side.Children.Add((New-TextW 'T H I S  M O N T H · 本月' 9.5 $script:cInk2 'Medium'))
+    $rateText = '—'
+    if ($sumPlanned -gt 0) { $rateText = [string][int][Math]::Round(100.0 * $sumScore / $sumPlanned) + '%' }
+    $bigTb = New-TextW $rateText 40 $script:cInk 'Light'
+    $bigTb.Margin = [Windows.Thickness]::new(0,8,0,0)
+    [void]$side.Children.Add($bigTb)
+    $subText = '本月还没有记录'
+    if ($recordedDays -gt 0) { $subText = "已记录 $recordedDays 天 · 日均 $(($sumScore / $recordedDays).ToString('0.0')) 项" }
+    $subTb = New-Text $subText 12.5 $script:cInk2 $false
+    $subTb.Margin = [Windows.Thickness]::new(0,8,0,14)
+    [void]$side.Children.Add($subTb)
+    for ($slot = 0; $slot -lt 4; $slot++) {
+        $catName = ''
+        foreach ($cat in $script:cats) { if ([int]$cat.slot -eq $slot) { $catName = [string]$cat.title } }
+        if (-not $catName) { $catName = "分类$($slot + 1)" }
+        $valText = '—'
+        if ($catPlanned[$slot] -gt 0) { $valText = "$(Format-Score ([double]$catScore[$slot]))/$([int]$catPlanned[$slot])" }
+        $rowGrid = [Windows.Controls.Grid]::new()
+        [void]$rowGrid.Children.Add((New-Text $catName 12.5 $script:cInk $false))
+        $valTb = New-Text $valText 12.5 $script:cInk $true
+        $valTb.HorizontalAlignment = 'Right'
+        [void]$rowGrid.Children.Add($valTb)
+        $rowWrap = [Windows.Controls.Border]::new()
+        $rowWrap.BorderBrush = Brush $script:cLine
+        $rowWrap.BorderThickness = [Windows.Thickness]::new(0,0,0,1)
+        $rowWrap.Padding = [Windows.Thickness]::new(0,9,0,9)
+        $rowWrap.Child = $rowGrid
+        [void]$side.Children.Add($rowWrap)
+    }
+    $hintTb = New-Text '点任意一天进那天的回顾；‹ › 翻上个月/下个月。' 12.5 $script:cInk2 $false
+    $hintTb.TextWrapping = 'Wrap'
+    $hintTb.Margin = [Windows.Thickness]::new(0,14,0,0)
+    [void]$side.Children.Add($hintTb)
+    [Windows.Controls.Grid]::SetColumn($side, 2)
+    [void]$main.Children.Add($side)
+    [void]$backPanel.Children.Add($main)
+    # 页脚: 右下显示月份
+    $footLine = [Windows.Shapes.Rectangle]::new()
+    $footLine.Height = 1; $footLine.Fill = Brush $script:cLineStrong
+    $footLine.Margin = [Windows.Thickness]::new(0,16,0,10)
+    [void]$backPanel.Children.Add($footLine)
+    $footer = [Windows.Controls.Grid]::new()
+    [void]$footer.Children.Add((New-Text '慢慢来，记录本身就是积累' 10.5 $script:cInk2 $false))
+    $rangeTb = New-Text "$($month.Year) 年 $($month.Month) 月" 10.5 $script:cInk2 $false
+    $rangeTb.HorizontalAlignment = 'Right'
+    [void]$footer.Children.Add($rangeTb)
+    [void]$backPanel.Children.Add($footer)
+}
+
 function Render-Back {
     if ($script:showingReview) { Render-Review; return }
     $backPanel.Children.Clear()
@@ -1340,6 +1587,11 @@ function Render-Back {
         [void]$tabs.Children.Add($tabWrap)
     }
     [void]$backPanel.Children.Add($tabs)
+    if ($form -eq 'CALENDAR') {
+        # v44: CALENDAR 按自然月记录(左月历右本月小结), 顶部三统计由此页本月小结替代
+        Render-CalendarMonth $today
+        return
+    }
     # 三个大数字统计(真实 history 口径: 完成率=总分/总计划, 连续=截至今天连续有记录且完成>0, 日均=总分/有记录天数)
     $rateText = '—'; $avgText = '—'
     if ($sumPlanned -gt 0) { $rateText = [string][int][Math]::Round(100.0 * $sumScore / $sumPlanned) + '%' }
@@ -1407,45 +1659,6 @@ function Render-Back {
             [Windows.Controls.Canvas]::SetLeft($lb, $x0 + $i * ($barW + $gap) + $barW / 2 - 30)
             [Windows.Controls.Canvas]::SetTop($lb, $plotH + 8)
             [void]$canvas.Children.Add($lb)
-        }
-    } elseif ($form -eq 'CALENDAR') {
-        # 热力格 7列x5行, 四档灰阶, 今天粉描边; 按周几对齐, 空位留空
-        $cellW = 44.0; $gap = 8.0
-        $totalW = 7 * $cellW + 6 * $gap
-        $x0 = ($chartW - $totalW) / 2
-        $y0 = 30.0
-        $dowLabels = @('M O N','T U E','W E D','T H U','F R I','S A T','S U N')
-        for ($c = 0; $c -lt 7; $c++) {
-            $lb = New-TextW $dowLabels[$c] 9.5 $script:cInk2 'Medium'
-            $lb.Width = $cellW; $lb.TextAlignment = 'Center'
-            [Windows.Controls.Canvas]::SetLeft($lb, $x0 + $c * ($cellW + $gap))
-            [Windows.Controls.Canvas]::SetTop($lb, 0)
-            [void]$canvas.Children.Add($lb)
-        }
-        $firstDow = ([int]$start.DayOfWeek + 6) % 7
-        $heatCols = @('#DDD6C6','#B9B09A','#8A8271','#45413A')
-        for ($i = 0; $i -lt 30; $i++) {
-            $d = $days[$i]
-            $pos = $firstDow + $i
-            $col = $pos % 7; $rowI = [Math]::Floor($pos / 7)
-            $sq = [Windows.Controls.Border]::new()
-            $sq.Width = $cellW; $sq.Height = $cellW
-            $sq.CornerRadius = [Windows.CornerRadius]::new(2)
-            if ($null -eq $d.ratio) { $sq.Background = Brush $heatCols[0] }
-            else {
-                $lvl = [Math]::Min(3, [int][Math]::Floor($d.ratio * 4))
-                if ($d.ratio -gt 0 -and $lvl -eq 0) { $lvl = 1 }
-                $sq.Background = Brush $heatCols[$lvl]
-            }
-            $sq.BorderBrush = Brush $script:cLineStrong; $sq.BorderThickness = [Windows.Thickness]::new(1)
-            if ($i -eq 29) { $sq.BorderBrush = Brush $script:cPink; $sq.BorderThickness = [Windows.Thickness]::new(2) }
-            $sq.ToolTip = $d.tip
-            $sq.Cursor = [Windows.Input.Cursors]::Hand
-            $sq.Tag = $d.date.ToString('yyyy-MM-dd')
-            $sq.Add_MouseLeftButtonDown({ param($s,$e) Open-Review ([string]$s.Tag) })
-            [Windows.Controls.Canvas]::SetLeft($sq, $x0 + $col * ($cellW + $gap))
-            [Windows.Controls.Canvas]::SetTop($sq, $y0 + $rowI * ($cellW + $gap))
-            [void]$canvas.Children.Add($sq)
         }
     } elseif ($form -eq 'TREND') {
         # 墨色折线 + 7日均线虚线 + 50%参考线, 今天点粉
