@@ -20,12 +20,13 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV40')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV41')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $dataPath = Join-Path $scriptDir 'data.json'
 $historyPath = Join-Path $scriptDir 'history.json'
+$reviewPath = Join-Path $scriptDir 'review.json'  # v41 回顾: 最近30天任务明细快照
 $settingsPath = Join-Path $scriptDir 'settings.json'
 $errorLogPath = Join-Path $scriptDir 'error.log'
 # 开机自动出现: 注册到当前用户启动项(不用管理员权限), 托盘菜单可关
@@ -55,7 +56,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 40
+$script:appVersion = 41
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -94,6 +95,10 @@ $script:updatePublicKeyB64 = 'BgIAAAAkAABSU0ExAAgAAAEAAQAjimPNPTuNioIBjwq2TYnlk0
 $script:loading = $true
 $script:reallyExit = $false
 $script:showingBack = $false
+$script:showingReview = $false  # v41 回顾页(背面内切换)
+$script:reviewDate = $null      # 回顾选中日期 yyyy-MM-dd
+$script:reviewExpanded = @{}    # 回顾页展开的格 slot -> $true
+$script:reviewDays = @{}        # 日期 -> 四格任务明细快照
 $script:flipping = $false
 $script:addingCat = $null
 $script:editingTask = $null
@@ -432,6 +437,59 @@ function Save-History {
     }
     [ordered]@{ days = $days } | ConvertTo-Json -Depth 6 | Set-Content -Path $historyPath -Encoding UTF8
 }
+# ---------- v41 回顾: 最近30天任务明细快照(review.json, 与 history 完成率分开存) ----------
+function Load-Review {
+    $script:reviewDays = @{}
+    if (Test-Path $reviewPath) {
+        try {
+            $raw = Get-Content $reviewPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($raw.days) {
+                foreach ($prop in $raw.days.PSObject.Properties) {
+                    $catArr = @()
+                    foreach ($rc in @($prop.Value.cats)) {
+                        $taskArr = @()
+                        foreach ($rt in @($rc.tasks)) {
+                            $taskArr += [pscustomobject]@{ title = [string]$rt.title; done = [bool]$rt.done; count = $(if ($null -ne $rt.count) { [int]$rt.count } else { 0 }) }
+                        }
+                        $catArr += [pscustomobject]@{ slot = [int]$rc.slot; title = [string]$rc.title; en = [string]$rc.en; tasks = $taskArr }
+                    }
+                    $script:reviewDays[$prop.Name] = $catArr
+                }
+            }
+        } catch { $script:reviewDays = @{} }
+    }
+}
+function Save-Review {
+    # 只保留最近30天明细; 超期只删明细, history 完成率不动
+    $cutoff = (Get-Date).Date.AddDays(-29).ToString('yyyy-MM-dd')
+    foreach ($k in @($script:reviewDays.Keys)) {
+        if ($k -lt $cutoff) { $script:reviewDays.Remove($k) }
+    }
+    $days = [ordered]@{}
+    foreach ($k in ($script:reviewDays.Keys | Sort-Object)) {
+        $days[$k] = [ordered]@{ cats = @($script:reviewDays[$k]) }
+    }
+    try { [ordered]@{ days = $days } | ConvertTo-Json -Depth 6 | Set-Content -Path $reviewPath -Encoding UTF8 } catch { Write-ErrorLog 'Save-Review' $_ }
+}
+function Update-ReviewSnapshot([string]$dateStr = '') {
+    # 把当前四格任务拍成该日明细快照(格名/英文标签/标题/完成/顺序, 喝水记 count)
+    if (-not $dateStr) { $dateStr = TodayStr }
+    $catArr = @()
+    foreach ($cat in ($script:cats | Sort-Object { [int]$_.slot })) {
+        $taskArr = @()
+        if ($cat.enabled) {
+            foreach ($t in $cat.tasks) {
+                if (-not (Is-TaskShownToday $cat $t)) { continue }
+                $done = [bool]$t.done
+                if ($t.kind -eq 'water') { $done = ([int]$t.count -ge 3) }
+                $taskArr += [pscustomobject]@{ title = [string]$t.title; done = $done; count = [int]$t.count }
+            }
+        }
+        $catArr += [pscustomobject]@{ slot = [int]$cat.slot; title = [string]$cat.title; en = $script:enLabels[[int]$cat.slot]; tasks = $taskArr }
+    }
+    $script:reviewDays[$dateStr] = $catArr
+    Save-Review
+}
 function Get-TodayFitnessTitles {
     # v22: 体态健身格只推今天要练的。周二/周五腿臀抗阻, 其余日子体态二选一, 周日恢复
     $today = Get-Date
@@ -484,10 +542,15 @@ function Update-TodaySnapshot {
 function Save-All {
     Save-Data
     Update-TodaySnapshot
+    Update-ReviewSnapshot
 }
 function Process-CrossDay {
     # 跨天: 每天都有的任务重置; 一次性任务做完的清掉, 没做完的留到今天
     if ($script:dataDate -eq (TodayStr)) { return $false }
+    # v41: 重置前先把旧日期的明细快照补上(关机过夜时昨天的样子留住), 已有不覆盖
+    if ($script:dataDate -and -not $script:reviewDays.ContainsKey([string]$script:dataDate)) {
+        try { Update-ReviewSnapshot ([string]$script:dataDate) } catch { Write-ErrorLog 'CrossDay-ReviewSnapshot' $_ }
+    }
     foreach ($cat in $script:cats) {
         $keep = New-Object System.Collections.ArrayList
         foreach ($t in $cat.tasks) {
@@ -667,6 +730,7 @@ function Sync-EditingPlan { return (Sync-RemotePlan 1 '项目' $script:editingPl
 
 Load-Data
 Load-History
+Load-Review
 Load-Settings
 [void](Process-CrossDay)
 Save-All
@@ -1092,7 +1156,7 @@ function Render-Front {
         $sc = Get-CatScore $cat
         $totalPlanned += [int]$sc.planned; $totalScore += [double]$sc.score
     }
-    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v40" 11.5 $script:cInk2 $false
+    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v41" 11.5 $script:cInk2 $false
     $countTb.HorizontalAlignment = 'Right'; $countTb.VerticalAlignment = 'Bottom'
     $countTb.Margin = [Windows.Thickness]::new(0,0,0,6)
     [void]$head.Children.Add($countTb)
@@ -1161,6 +1225,7 @@ function Format-Score([double]$v) {
     return $v.ToString('0.0')
 }
 function Render-Back {
+    if ($script:showingReview) { Render-Review; return }
     $backPanel.Children.Clear()
     $today = (Get-Date).Date
     $start = $today.AddDays(-29)
@@ -1199,11 +1264,38 @@ function Render-Back {
     $titleTb.Margin = [Windows.Thickness]::new(0,4,0,0)
     [void]$titleStack.Children.Add($titleTb)
     [void]$head.Children.Add($titleStack)
+    $rightHead = [Windows.Controls.StackPanel]::new()
+    $rightHead.HorizontalAlignment = 'Right'; $rightHead.VerticalAlignment = 'Stretch'
+    # v41: REVIEW 独立次级入口(右上角小字, hover 墨色+粉短线), 不与四种图并列
+    $reviewEntry = [Windows.Controls.StackPanel]::new()
+    $reviewEntry.HorizontalAlignment = 'Right'
+    $reviewEntry.Cursor = [Windows.Input.Cursors]::Hand
+    $reviewEntry.ToolTip = '回顾最近30天每一天做了什么'
+    $reviewEntryTb = New-TextW 'R E V I E W ↗' 9.5 $script:cInk2 'Medium'
+    $reviewEntryTb.HorizontalAlignment = 'Right'
+    [void]$reviewEntry.Children.Add($reviewEntryTb)
+    $reviewUnder = [Windows.Shapes.Rectangle]::new()
+    $reviewUnder.Width = 12; $reviewUnder.Height = 1.5
+    $reviewUnder.HorizontalAlignment = 'Right'
+    $reviewUnder.Margin = [Windows.Thickness]::new(0,3,0,0)
+    $reviewUnder.Fill = [Windows.Media.Brushes]::Transparent
+    [void]$reviewEntry.Children.Add($reviewUnder)
+    $reviewEntry.Tag = @($reviewEntryTb, $reviewUnder)
+    $reviewEntry.Add_MouseEnter({ param($s,$e) $s.Tag[0].Foreground = Brush $script:cInk; $s.Tag[1].Fill = Brush $script:cPink })
+    $reviewEntry.Add_MouseLeave({ param($s,$e) $s.Tag[0].Foreground = Brush $script:cInk2; $s.Tag[1].Fill = [Windows.Media.Brushes]::Transparent })
+    $reviewEntry.Add_MouseLeftButtonDown({ param($s,$e)
+        Open-Review ((Get-Date).Date.AddDays(-1).ToString('yyyy-MM-dd'))
+    })
+    [void]$rightHead.Children.Add($reviewEntry)
     $backBtn = New-Text '↩ 返回今天' 11.5 $script:cInk2 $false
     $backBtn.HorizontalAlignment = 'Right'; $backBtn.VerticalAlignment = 'Bottom'
     $backBtn.Cursor = [Windows.Input.Cursors]::Hand
     $backBtn.Add_MouseLeftButtonDown({ param($s,$e) Flip-Paper })
-    [void]$head.Children.Add($backBtn)
+    $spacer = [Windows.Controls.Border]::new()
+    $spacer.Height = 18
+    [void]$rightHead.Children.Add($spacer)
+    [void]$rightHead.Children.Add($backBtn)
+    [void]$head.Children.Add($rightHead)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
         if ($e.ButtonState -eq 'Pressed') {
             try { $window.DragMove() } catch {}
@@ -1347,6 +1439,9 @@ function Render-Back {
             }
             if ($i -eq 29) { $sq.BorderBrush = Brush $script:cPink; $sq.BorderThickness = [Windows.Thickness]::new(1.5) }
             $sq.ToolTip = $d.tip
+            $sq.Cursor = [Windows.Input.Cursors]::Hand
+            $sq.Tag = $d.date.ToString('yyyy-MM-dd')
+            $sq.Add_MouseLeftButtonDown({ param($s,$e) Open-Review ([string]$s.Tag) })
             [Windows.Controls.Canvas]::SetLeft($sq, $x0 + $col * ($cellW + $gap))
             [Windows.Controls.Canvas]::SetTop($sq, $y0 + $rowI * ($cellW + $gap))
             [void]$canvas.Children.Add($sq)
@@ -1441,6 +1536,18 @@ function Render-Back {
                 [void]$canvas.Children.Add($pt)
             }
         }
+        for ($i = 0; $i -lt 30; $i++) {
+            $hit = [Windows.Controls.Border]::new()
+            $hit.Width = $colPitch; $hit.Height = $plotH
+            $hit.Background = [Windows.Media.Brushes]::Transparent
+            $hit.Cursor = [Windows.Input.Cursors]::Hand
+            $hit.ToolTip = $days[$i].tip
+            $hit.Tag = $days[$i].date.ToString('yyyy-MM-dd')
+            $hit.Add_MouseLeftButtonDown({ param($s,$e) Open-Review ([string]$s.Tag) })
+            [Windows.Controls.Canvas]::SetLeft($hit, $x0 + $i * $colPitch - $colPitch / 2)
+            [Windows.Controls.Canvas]::SetTop($hit, 0)
+            [void]$canvas.Children.Add($hit)
+        }
         foreach ($i in @(0, 14, 29)) {
             $d = $days[$i]
             if ($i -eq 29) { $lb = New-Text '今天' 10.5 $script:cPink $false }
@@ -1506,6 +1613,321 @@ function Render-Back {
     }
 }
 
+# ---------- v41 回顾页: 翻日记, 不是查账 ----------
+function Get-ReviewRatio([string]$dateStr) {
+    $dayCats = Get-DayCats $dateStr
+    if ($null -eq $dayCats) { return $null }
+    $planned = 0; $score = 0.0
+    foreach ($dc in $dayCats) { $planned += [int]$dc.planned; $score += [double]$dc.score }
+    if ($planned -le 0) { return $null }
+    return [Math]::Min(1.0, $score / $planned)
+}
+function Open-Review([string]$dateStr) {
+    $today = (Get-Date).Date
+    $d = [DateTime]::ParseExact($dateStr, 'yyyy-MM-dd', $null)
+    if ($d -gt $today) { $d = $today }
+    if ($d -lt $today.AddDays(-29)) { $d = $today.AddDays(-29) }
+    $script:reviewDate = $d.ToString('yyyy-MM-dd')
+    $script:reviewExpanded = @{}
+    $script:showingReview = $true
+    Render-Review
+}
+function Close-Review {
+    $script:showingReview = $false
+    Render-Back
+}
+function Move-ReviewDay([int]$delta) {
+    if (-not $script:reviewDate) { return }
+    $today = (Get-Date).Date
+    $d = [DateTime]::ParseExact([string]$script:reviewDate, 'yyyy-MM-dd', $null).AddDays($delta)
+    if ($d -gt $today -or $d -lt $today.AddDays(-29)) { return }
+    $script:reviewDate = $d.ToString('yyyy-MM-dd')
+    $script:reviewExpanded = @{}
+    Render-Review
+}
+function Render-Review {
+    $backPanel.Children.Clear()
+    $today = (Get-Date).Date
+    if (-not $script:reviewDate) { $script:reviewDate = $today.AddDays(-1).ToString('yyyy-MM-dd') }
+    $sel = [DateTime]::ParseExact([string]$script:reviewDate, 'yyyy-MM-dd', $null)
+    $selStr = $sel.ToString('yyyy-MM-dd')
+    # 刊头
+    $head = [Windows.Controls.Grid]::new()
+    $head.Cursor = [Windows.Input.Cursors]::SizeAll
+    $titleStack = [Windows.Controls.StackPanel]::new()
+    [void]$titleStack.Children.Add((New-TextW 'R E V I E W' 9.5 (Get-AuxColor) 'Medium'))
+    $titleTb = New-TextW '回顾' 22 $script:cInk 'SemiBold'
+    $titleTb.Margin = [Windows.Thickness]::new(0,4,0,0)
+    [void]$titleStack.Children.Add($titleTb)
+    [void]$head.Children.Add($titleStack)
+    $backBtn = New-Text '↩ 返回背面' 11.5 $script:cInk2 $false
+    $backBtn.HorizontalAlignment = 'Right'; $backBtn.VerticalAlignment = 'Bottom'
+    $backBtn.Cursor = [Windows.Input.Cursors]::Hand
+    $backBtn.Add_MouseLeftButtonDown({ param($s,$e) Close-Review })
+    [void]$head.Children.Add($backBtn)
+    [void]$backPanel.Children.Add($head)
+    $mastLine = [Windows.Controls.Grid]::new()
+    $mastLine.Margin = [Windows.Thickness]::new(0,14,0,6)
+    $lineRect = [Windows.Shapes.Rectangle]::new()
+    $lineRect.Height = 1; $lineRect.Fill = Brush $script:cLineStrong
+    $lineRect.VerticalAlignment = 'Center'
+    [void]$mastLine.Children.Add($lineRect)
+    $pinkSeg = [Windows.Shapes.Rectangle]::new()
+    $pinkSeg.Width = 24; $pinkSeg.Height = 2; $pinkSeg.Fill = Brush $script:cPink
+    $pinkSeg.HorizontalAlignment = 'Left'; $pinkSeg.VerticalAlignment = 'Center'
+    [void]$mastLine.Children.Add($pinkSeg)
+    [void]$backPanel.Children.Add($mastLine)
+    # 日期带: 可见7天窗口, 箭头/滚轮/键盘切日, 选中粉短线, 日期下完成率小点
+    $winStart = $sel.AddDays(-3)
+    if ($winStart -lt $today.AddDays(-29)) { $winStart = $today.AddDays(-29) }
+    if ($winStart.AddDays(6) -gt $today) { $winStart = $today.AddDays(-6) }
+    $band = [Windows.Controls.Grid]::new()
+    $band.Margin = [Windows.Thickness]::new(0,8,0,2)
+    foreach ($w in @(36, 0, 0, 0, 0, 0, 0, 0, 36)) {
+        $cd = [Windows.Controls.ColumnDefinition]::new()
+        if ($w -eq 0) { $cd.Width = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star) }
+        else { $cd.Width = [Windows.GridLength]::new($w) }
+        [void]$band.ColumnDefinitions.Add($cd)
+    }
+    foreach ($side in @(@(0, '‹', -1), @(8, '›', 1))) {
+        $arr = New-Text $side[1] 18 $script:cInk2 $false
+        $arr.HorizontalAlignment = 'Center'; $arr.VerticalAlignment = 'Center'
+        $arr.Cursor = [Windows.Input.Cursors]::Hand
+        $arr.Tag = [int]$side[2]
+        $atEdge = ($side[2] -lt 0 -and $sel -le $today.AddDays(-29)) -or ($side[2] -gt 0 -and $sel -ge $today)
+        if ($atEdge) { $arr.Opacity = 0.2 }
+        $arr.Add_MouseLeftButtonDown({ param($s,$e) Move-ReviewDay ([int]$s.Tag) })
+        [Windows.Controls.Grid]::SetColumn($arr, [int]$side[0])
+        [void]$band.Children.Add($arr)
+    }
+    for ($i = 0; $i -lt 7; $i++) {
+        $day = $winStart.AddDays($i)
+        $dayStr = $day.ToString('yyyy-MM-dd')
+        $isSel = ($dayStr -eq $selStr)
+        $cell = [Windows.Controls.StackPanel]::new()
+        $cell.Cursor = [Windows.Input.Cursors]::Hand
+        $cell.Tag = $dayStr
+        $dTb = New-TextW ("{0}.{1:00}" -f $day.Month, $day.Day) $(if ($isSel) { 15 } else { 13 }) $(if ($isSel) { $script:cInk } else { $script:cInk2 }) $(if ($isSel) { 'SemiBold' } else { 'Normal' })
+        if (-not $isSel) { $dTb.Opacity = 0.75 }
+        $dTb.HorizontalAlignment = 'Center'
+        [void]$cell.Children.Add($dTb)
+        $wTb = New-Text $(if ($day -eq $today) { '今天' } else { $script:weekChars[[int]$day.DayOfWeek] }) 11 $script:cInk2 $false
+        if (-not $isSel) { $wTb.Opacity = 0.6 }
+        $wTb.HorizontalAlignment = 'Center'
+        $wTb.Margin = [Windows.Thickness]::new(0,2,0,0)
+        [void]$cell.Children.Add($wTb)
+        $dot = [Windows.Shapes.Ellipse]::new()
+        $dot.Width = 3; $dot.Height = 3
+        $dot.HorizontalAlignment = 'Center'
+        $dot.Margin = [Windows.Thickness]::new(0,5,0,0)
+        $ratio = Get-ReviewRatio $dayStr
+        if ($null -eq $ratio) {
+            $dot.Fill = [Windows.Media.Brushes]::Transparent
+            $dot.Stroke = Brush $script:cLine; $dot.StrokeThickness = 1
+        } elseif ($ratio -ge 0.7) { $dot.Fill = Brush $script:cPink }
+        else { $dot.Fill = Brush $script:cLineStrong }
+        [void]$cell.Children.Add($dot)
+        $under = [Windows.Shapes.Rectangle]::new()
+        $under.Width = 14; $under.Height = 1.5
+        $under.HorizontalAlignment = 'Center'
+        $under.Margin = [Windows.Thickness]::new(0,4,0,0)
+        if ($isSel) { $under.Fill = Brush $script:cPink } else { $under.Fill = [Windows.Media.Brushes]::Transparent }
+        [void]$cell.Children.Add($under)
+        $cell.Add_MouseLeftButtonDown({ param($s,$e)
+            $script:reviewDate = [string]$s.Tag
+            $script:reviewExpanded = @{}
+            Render-Review
+        })
+        [Windows.Controls.Grid]::SetColumn($cell, $i + 1)
+        [void]$band.Children.Add($cell)
+    }
+    $band.Add_PreviewMouseWheel({ param($s,$e)
+        if ($e.Delta -gt 0) { Move-ReviewDay -1 } else { Move-ReviewDay 1 }
+        $e.Handled = $true
+    })
+    [void]$backPanel.Children.Add($band)
+    # 日期行: 左相对称呼, 右完成数(不显示百分比)
+    $rel = "周$($script:weekChars[[int]$sel.DayOfWeek])"
+    if ($sel -eq $today) { $rel = '今天' }
+    elseif ($sel -eq $today.AddDays(-1)) { $rel = '昨天' }
+    elseif ($sel -eq $today.AddDays(-2)) { $rel = '前天' }
+    $meta = [Windows.Controls.Grid]::new()
+    $meta.Margin = [Windows.Thickness]::new(2,6,2,4)
+    [void]$meta.Children.Add((New-Text ("{0}.{1:00} · $rel" -f $sel.Month, $sel.Day) 11 $script:cInk2 $false))
+    $detail = $null
+    if ($script:reviewDays.ContainsKey($selStr)) { $detail = @($script:reviewDays[$selStr]) }
+    if ($null -ne $detail) {
+        $doneN = 0; $totalN = 0
+        foreach ($rc in $detail) { foreach ($rt in @($rc.tasks)) { $totalN++; if ($rt.done) { $doneN++ } } }
+        $cntStack = [Windows.Controls.StackPanel]::new()
+        $cntStack.Orientation = 'Horizontal'; $cntStack.HorizontalAlignment = 'Right'
+        [void]$cntStack.Children.Add((New-Text "$doneN / $totalN" 11 $script:cInk $false))
+        $doneLab = New-TextW ' D O N E' 8 (Get-AuxColor) 'Medium'
+        $doneLab.VerticalAlignment = 'Center'
+        [void]$cntStack.Children.Add($doneLab)
+        [void]$meta.Children.Add($cntStack)
+    }
+    [void]$backPanel.Children.Add($meta)
+    # 中部: 有明细四格只读; 只有完成率居中大百分比; 无数据一行灰字
+    if ($null -ne $detail) {
+        $grid = [Windows.Controls.Grid]::new()
+        foreach ($n in 1..2) {
+            $cd = [Windows.Controls.ColumnDefinition]::new()
+            $cd.Width = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star)
+            [void]$grid.ColumnDefinitions.Add($cd)
+            $rd = [Windows.Controls.RowDefinition]::new()
+            $rd.Height = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star)
+            [void]$grid.RowDefinitions.Add($rd)
+        }
+        $grid.MinHeight = 400
+        foreach ($rc in $detail) {
+            $slot = [int]$rc.slot
+            $border = [Windows.Controls.Border]::new()
+            $cellBg = Brush $script:cCell
+            $cellBg.Opacity = [Math]::Max(0.85, (Get-PaperOpacity))
+            $border.Background = $cellBg
+            $border.BorderBrush = Brush $script:cLine
+            $bwR = 0; $bwB = 0
+            if (($slot % 2) -eq 0) { $bwR = 1 }
+            if ($slot -lt 2) { $bwB = 1 }
+            $border.BorderThickness = [Windows.Thickness]::new(0,0,$bwR,$bwB)
+            $border.Padding = [Windows.Thickness]::new(18,14,18,10)
+            $stack = [Windows.Controls.StackPanel]::new()
+            [void]$stack.Children.Add((New-TextW ([string]$rc.en) 9.5 (Get-AuxColor) 'Medium'))
+            $tasks = @($rc.tasks)
+            $doneC = @($tasks | Where-Object { $_.done }).Count
+            $titleGrid = [Windows.Controls.Grid]::new()
+            $titleGrid.Margin = [Windows.Thickness]::new(0,3,0,9)
+            [void]$titleGrid.Children.Add((New-TextW ([string]$rc.title) 14 $script:cInk 'SemiBold'))
+            if ($tasks.Count -gt 0) {
+                $cntTb = New-Text "$doneC/$($tasks.Count)" 9 (Get-AuxColor) $false
+                $cntTb.HorizontalAlignment = 'Right'; $cntTb.VerticalAlignment = 'Center'
+                [void]$titleGrid.Children.Add($cntTb)
+            }
+            [void]$stack.Children.Add($titleGrid)
+            if ($tasks.Count -eq 0) {
+                [void]$stack.Children.Add((New-Text '—' 12.5 (Get-AuxColor) $false))
+            } else {
+                $expanded = ($script:reviewExpanded.ContainsKey($slot) -and $script:reviewExpanded[$slot])
+                $showN = $tasks.Count
+                if (-not $expanded -and $showN -gt 4) { $showN = 4 }
+                for ($ti = 0; $ti -lt $showN; $ti++) {
+                    $rt = $tasks[$ti]
+                    $row = [Windows.Controls.StackPanel]::new()
+                    $row.Orientation = 'Horizontal'
+                    $row.Margin = [Windows.Thickness]::new(0,3,0,3)
+                    if ($rt.done) {
+                        $mark = New-Text '✓' 12.5 $script:cPink $true
+                        $mark.Width = 20
+                        [void]$row.Children.Add($mark)
+                        $tTb = New-Text ([string]$rt.title) 12.5 $script:cInk $false
+                        $tTb.Opacity = 0.68
+                    } else {
+                        $mark = New-Text '○' 12.5 $script:cLineStrong $false
+                        $mark.Width = 20
+                        [void]$row.Children.Add($mark)
+                        $tTb = New-Text ([string]$rt.title) 12.5 $script:cInk $false
+                        $tTb.Opacity = 0.42
+                    }
+                    $tTb.MaxWidth = 380; $tTb.TextTrimming = 'CharacterEllipsis'
+                    [void]$row.Children.Add($tTb)
+                    [void]$stack.Children.Add($row)
+                }
+                if ($tasks.Count -gt 4) {
+                    $moreTb = New-TextW $(if ($expanded) { 'S H O W  L E S S' } else { "+$($tasks.Count - 4)  M O R E" }) 9 (Get-AuxColor) 'Medium'
+                    $moreTb.Margin = [Windows.Thickness]::new(20,5,0,0)
+                    $moreTb.Cursor = [Windows.Input.Cursors]::Hand
+                    $moreTb.Tag = $slot
+                    $moreTb.Add_MouseLeftButtonDown({ param($s,$e)
+                        $k = [int]$s.Tag
+                        $script:reviewExpanded[$k] = -not ($script:reviewExpanded.ContainsKey($k) -and $script:reviewExpanded[$k])
+                        Render-Review
+                    })
+                    [void]$stack.Children.Add($moreTb)
+                }
+            }
+            $border.Child = $stack
+            [Windows.Controls.Grid]::SetColumn($border, $slot % 2)
+            [Windows.Controls.Grid]::SetRow($border, [Math]::Floor($slot / 2))
+            [void]$grid.Children.Add($border)
+        }
+        [void]$backPanel.Children.Add($grid)
+    } else {
+        $ratio = Get-ReviewRatio $selStr
+        $center = [Windows.Controls.StackPanel]::new()
+        $center.HorizontalAlignment = 'Center'
+        $center.Margin = [Windows.Thickness]::new(0,120,0,120)
+        if ($null -ne $ratio) {
+            $bigTb = New-TextW ([string][int][Math]::Round($ratio * 100) + '%') 40 $script:cInk 'Light'
+            $bigTb.HorizontalAlignment = 'Center'
+            [void]$center.Children.Add($bigTb)
+            $enTb = New-TextW 'D E T A I L  N O T  K E P T' 9 (Get-AuxColor) 'Medium'
+            $enTb.HorizontalAlignment = 'Center'
+            $enTb.Margin = [Windows.Thickness]::new(0,12,0,0)
+            [void]$center.Children.Add($enTb)
+            $cnTb = New-Text '此日仅保留完成率' 10.5 $script:cInk2 $false
+            $cnTb.HorizontalAlignment = 'Center'
+            $cnTb.Margin = [Windows.Thickness]::new(0,6,0,0)
+            [void]$center.Children.Add($cnTb)
+        } else {
+            $noTb = New-Text '这一天没有留下记录' 12.5 $script:cInk2 $false
+            $noTb.HorizontalAlignment = 'Center'
+            [void]$center.Children.Add($noTb)
+        }
+        [void]$backPanel.Children.Add($center)
+    }
+    # 底部小结: 所选日往前7天(含所选日)完成率 / 最稳一格 / 有记录天数; 全无数据隐藏
+    $sumPlanned = 0; $sumScore = 0.0; $activeDays = 0
+    $catPlanned = @(0,0,0,0); $catScore = @(0.0,0.0,0.0,0.0)
+    for ($i = 0; $i -lt 7; $i++) {
+        $dStr = $sel.AddDays(-$i).ToString('yyyy-MM-dd')
+        $dayCats = Get-DayCats $dStr
+        if ($null -eq $dayCats) { continue }
+        $dayPlanned = 0
+        for ($sIdx = 0; $sIdx -lt [Math]::Min(4, $dayCats.Count); $sIdx++) {
+            $catPlanned[$sIdx] += [int]$dayCats[$sIdx].planned
+            $catScore[$sIdx] += [double]$dayCats[$sIdx].score
+            $dayPlanned += [int]$dayCats[$sIdx].planned
+            $sumPlanned += [int]$dayCats[$sIdx].planned
+            $sumScore += [double]$dayCats[$sIdx].score
+        }
+        if ($dayPlanned -gt 0) { $activeDays++ }
+    }
+    if ($activeDays -gt 0 -and $sumPlanned -gt 0) {
+        $footLine = [Windows.Shapes.Rectangle]::new()
+        $footLine.Height = 1; $footLine.Fill = Brush $script:cLine
+        $footLine.Margin = [Windows.Thickness]::new(0,14,0,12)
+        [void]$backPanel.Children.Add($footLine)
+        $rateText = [string][int][Math]::Round(100.0 * $sumScore / $sumPlanned) + '%'
+        $bestName = '—'; $bestRatio = -1.0
+        for ($sIdx = 0; $sIdx -lt 4; $sIdx++) {
+            if ($catPlanned[$sIdx] -le 0) { continue }
+            $r = $catScore[$sIdx] / $catPlanned[$sIdx]
+            if ($r -gt $bestRatio) { $bestRatio = $r; $bestName = [string]$script:cats[$sIdx].title }
+        }
+        if (-not $bestName) { $bestName = '—' }
+        $week = [Windows.Controls.StackPanel]::new()
+        $week.Orientation = 'Horizontal'
+        foreach ($st in @(@($rateText,'L A S T  7  D A Y S · 近7天完成率'), @($bestName,'S T E A D I E S T · 最稳一格'), @("$activeDays/7",'A C T I V E · 有记录天数'))) {
+            $stStack = [Windows.Controls.StackPanel]::new()
+            $stStack.Margin = [Windows.Thickness]::new(0,0,48,0)
+            [void]$stStack.Children.Add((New-TextW $st[0] 18 $script:cInk 'Normal'))
+            $lab = New-TextW $st[1] 9 (Get-AuxColor) 'Medium'
+            $lab.Margin = [Windows.Thickness]::new(0,4,0,0)
+            [void]$stStack.Children.Add($lab)
+            [void]$week.Children.Add($stStack)
+        }
+        [void]$backPanel.Children.Add($week)
+    }
+    # 切日淡入约120ms
+    try {
+        $backPanel.Opacity = 0.35
+        $anim = [Windows.Media.Animation.DoubleAnimation]::new(0.35, 1.0, [Windows.Duration]::new([TimeSpan]::FromMilliseconds(120)))
+        $anim.FillBehavior = 'HoldEnd'
+        $backPanel.BeginAnimation([Windows.UIElement]::OpacityProperty, $anim)
+    } catch { $backPanel.Opacity = 1 }
+}
+
 # ---------- 翻面(横向挤压再展开, 约 450ms) ----------
 function Flip-Paper {
     if ($script:flipping) { return }
@@ -1520,6 +1942,7 @@ function Flip-Paper {
             $paperScale.ScaleX = [Math]::Cos(($script:flipStep / $half) * [Math]::PI / 2)
             if ($script:flipStep -eq $half) {
                 if ($script:showingBack) {
+                    $script:showingReview = $false
                     try { Render-Front } catch { Write-ErrorLog 'Flip-RenderFront' $_ }
                     $backPanel.Visibility = 'Collapsed'; $frontPanel.Visibility = 'Visible'
                     $foldCorner.ToolTip = '翻到近30天'
@@ -1544,6 +1967,13 @@ function Flip-Paper {
     $timer.Start()
 }
 $foldCorner.Add_MouseLeftButtonDown({ param($s,$e) Flip-Paper })
+$window.Add_PreviewKeyDown({ param($s,$e)
+    if ($script:showingBack -and $script:showingReview) {
+        if ($e.Key -eq 'Left') { Move-ReviewDay -1; $e.Handled = $true }
+        elseif ($e.Key -eq 'Right') { Move-ReviewDay 1; $e.Handled = $true }
+        elseif ($e.Key -eq 'Escape') { Close-Review; $e.Handled = $true }
+    }
+})
 
 # ---------- 桌面层 / 托盘 ----------
 Add-Type -Namespace NyxGrid -Name Native -MemberDefinition @'
