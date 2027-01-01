@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV41')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV42')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -56,7 +56,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 41
+$script:appVersion = 42
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -1156,7 +1156,7 @@ function Render-Front {
         $sc = Get-CatScore $cat
         $totalPlanned += [int]$sc.planned; $totalScore += [double]$sc.score
     }
-    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v41" 11.5 $script:cInk2 $false
+    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v42" 11.5 $script:cInk2 $false
     $countTb.HorizontalAlignment = 'Right'; $countTb.VerticalAlignment = 'Bottom'
     $countTb.Margin = [Windows.Thickness]::new(0,0,0,6)
     [void]$head.Children.Add($countTb)
@@ -1645,6 +1645,26 @@ function Move-ReviewDay([int]$delta) {
     $script:reviewExpanded = @{}
     Render-Review
 }
+
+# v42 回顾环图: 单色整环(GPT评审+她确认), 平头端点, 0/100退化分支在Render-Review处理
+$script:reviewCatColors = @('#93A893','#C48A9B','#C2B08C','#93A7B5')
+$script:reviewRingTimer = $null
+function New-ReviewArcGeometry([double]$ratio) {
+    $r = 88.5; $c = 95.0
+    $ang = (-90.0 + 360.0 * [Math]::Min(0.999, [Math]::Max(0.0, $ratio))) * [Math]::PI / 180.0
+    $end = [Windows.Point]::new($c + $r * [Math]::Cos($ang), $c + $r * [Math]::Sin($ang))
+    $fig = [Windows.Media.PathFigure]::new()
+    $fig.StartPoint = [Windows.Point]::new($c, $c - $r)
+    $seg = [Windows.Media.ArcSegment]::new()
+    $seg.Point = $end
+    $seg.Size = [Windows.Size]::new($r, $r)
+    $seg.IsLargeArc = ($ratio -gt 0.5)
+    $seg.SweepDirection = 'Clockwise'
+    [void]$fig.Segments.Add($seg)
+    $geo = [Windows.Media.PathGeometry]::new()
+    [void]$geo.Figures.Add($fig)
+    return $geo
+}
 function Render-Review {
     $backPanel.Children.Clear()
     $today = (Get-Date).Date
@@ -1768,113 +1788,240 @@ function Render-Review {
         [void]$meta.Children.Add($cntStack)
     }
     [void]$backPanel.Children.Add($meta)
-    # 中部: 有明细四格只读; 只有完成率居中大百分比; 无数据一行灰字
-    if ($null -ne $detail) {
-        $grid = [Windows.Controls.Grid]::new()
-        foreach ($n in 1..2) {
-            $cd = [Windows.Controls.ColumnDefinition]::new()
-            $cd.Width = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star)
-            [void]$grid.ColumnDefinitions.Add($cd)
-            $rd = [Windows.Controls.RowDefinition]::new()
-            $rd.Height = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star)
-            [void]$grid.RowDefinitions.Add($rd)
-        }
-        $grid.MinHeight = 400
-        foreach ($rc in $detail) {
-            $slot = [int]$rc.slot
-            $border = [Windows.Controls.Border]::new()
-            $cellBg = Brush $script:cCell
-            $cellBg.Opacity = [Math]::Max(0.85, (Get-PaperOpacity))
-            $border.Background = $cellBg
-            $border.BorderBrush = Brush $script:cLine
-            $bwR = 0; $bwB = 0
-            if (($slot % 2) -eq 0) { $bwR = 1 }
-            if ($slot -lt 2) { $bwB = 1 }
-            $border.BorderThickness = [Windows.Thickness]::new(0,0,$bwR,$bwB)
-            $border.Padding = [Windows.Thickness]::new(18,14,18,10)
-            $stack = [Windows.Controls.StackPanel]::new()
-            [void]$stack.Children.Add((New-TextW ([string]$rc.en) 9.5 (Get-AuxColor) 'Medium'))
-            $tasks = @($rc.tasks)
-            $doneC = @($tasks | Where-Object { $_.done }).Count
-            $titleGrid = [Windows.Controls.Grid]::new()
-            $titleGrid.Margin = [Windows.Thickness]::new(0,3,0,9)
-            [void]$titleGrid.Children.Add((New-TextW ([string]$rc.title) 14 $script:cInk 'SemiBold'))
-            if ($tasks.Count -gt 0) {
-                $cntTb = New-Text "$doneC/$($tasks.Count)" 9 (Get-AuxColor) $false
-                $cntTb.HorizontalAlignment = 'Right'; $cntTb.VerticalAlignment = 'Center'
-                [void]$titleGrid.Children.Add($cntTb)
-            }
-            [void]$stack.Children.Add($titleGrid)
-            if ($tasks.Count -eq 0) {
-                [void]$stack.Children.Add((New-Text '—' 12.5 (Get-AuxColor) $false))
-            } else {
-                $expanded = ($script:reviewExpanded.ContainsKey($slot) -and $script:reviewExpanded[$slot])
-                $showN = $tasks.Count
-                if (-not $expanded -and $showN -gt 4) { $showN = 4 }
-                for ($ti = 0; $ti -lt $showN; $ti++) {
-                    $rt = $tasks[$ti]
-                    $row = [Windows.Controls.StackPanel]::new()
-                    $row.Orientation = 'Horizontal'
-                    $row.Margin = [Windows.Thickness]::new(0,3,0,3)
-                    if ($rt.done) {
-                        $mark = New-Text '✓' 12.5 $script:cPink $true
-                        $mark.Width = 20
-                        [void]$row.Children.Add($mark)
-                        $tTb = New-Text ([string]$rt.title) 12.5 $script:cInk $false
-                        $tTb.Opacity = 0.68
-                    } else {
-                        $mark = New-Text '○' 12.5 $script:cLineStrong $false
-                        $mark.Width = 20
-                        [void]$row.Children.Add($mark)
-                        $tTb = New-Text ([string]$rt.title) 12.5 $script:cInk $false
-                        $tTb.Opacity = 0.42
-                    }
-                    $tTb.MaxWidth = 380; $tTb.TextTrimming = 'CharacterEllipsis'
-                    [void]$row.Children.Add($tTb)
-                    [void]$stack.Children.Add($row)
-                }
-                if ($tasks.Count -gt 4) {
-                    $moreTb = New-TextW $(if ($expanded) { 'S H O W  L E S S' } else { "+$($tasks.Count - 4)  M O R E" }) 9 (Get-AuxColor) 'Medium'
-                    $moreTb.Margin = [Windows.Thickness]::new(20,5,0,0)
-                    $moreTb.Cursor = [Windows.Input.Cursors]::Hand
-                    $moreTb.Tag = $slot
-                    $moreTb.Add_MouseLeftButtonDown({ param($s,$e)
-                        $k = [int]$s.Tag
-                        $script:reviewExpanded[$k] = -not ($script:reviewExpanded.ContainsKey($k) -and $script:reviewExpanded[$k])
-                        Render-Review
-                    })
-                    [void]$stack.Children.Add($moreTb)
-                }
-            }
-            $border.Child = $stack
-            [Windows.Controls.Grid]::SetColumn($border, $slot % 2)
-            [Windows.Controls.Grid]::SetRow($border, [Math]::Floor($slot / 2))
-            [void]$grid.Children.Add($border)
-        }
-        [void]$backPanel.Children.Add($grid)
-    } else {
-        $ratio = Get-ReviewRatio $selStr
+    # 中部 v42: 左单色整环+图例微型进度条, 右已完成/未完成两列清单; 旧日期环+说明; 无数据一行灰字
+    $ratio = Get-ReviewRatio $selStr
+    if ($null -eq $detail -and $null -eq $ratio) {
         $center = [Windows.Controls.StackPanel]::new()
         $center.HorizontalAlignment = 'Center'
-        $center.Margin = [Windows.Thickness]::new(0,120,0,120)
-        if ($null -ne $ratio) {
-            $bigTb = New-TextW ([string][int][Math]::Round($ratio * 100) + '%') 40 $script:cInk 'Light'
-            $bigTb.HorizontalAlignment = 'Center'
-            [void]$center.Children.Add($bigTb)
-            $enTb = New-TextW 'D E T A I L  N O T  K E P T' 9 (Get-AuxColor) 'Medium'
-            $enTb.HorizontalAlignment = 'Center'
-            $enTb.Margin = [Windows.Thickness]::new(0,12,0,0)
-            [void]$center.Children.Add($enTb)
-            $cnTb = New-Text '此日仅保留完成率' 10.5 $script:cInk2 $false
-            $cnTb.HorizontalAlignment = 'Center'
-            $cnTb.Margin = [Windows.Thickness]::new(0,6,0,0)
-            [void]$center.Children.Add($cnTb)
-        } else {
-            $noTb = New-Text '这一天没有留下记录' 12.5 $script:cInk2 $false
-            $noTb.HorizontalAlignment = 'Center'
-            [void]$center.Children.Add($noTb)
-        }
+        $center.Margin = [Windows.Thickness]::new(0,160,0,160)
+        $noTb = New-Text '这一天没有留下记录' 12.5 $script:cInk2 $false
+        $noTb.HorizontalAlignment = 'Center'
+        [void]$center.Children.Add($noTb)
         [void]$backPanel.Children.Add($center)
+    } else {
+        # 当天总量: 有明细按明细数, 旧日期按history完成率
+        $doneN = 0; $totalN = 0
+        if ($null -ne $detail) {
+            foreach ($rc in $detail) { foreach ($rt in @($rc.tasks)) { $totalN++; if ($rt.done) { $doneN++ } } }
+            $ringRatio = $(if ($totalN -gt 0) { $doneN / [double]$totalN } else { 0.0 })
+        } else { $ringRatio = [double]$ratio }
+        $main = [Windows.Controls.Grid]::new()
+        $main.Margin = [Windows.Thickness]::new(0,10,0,0)
+        $main.MinHeight = 400
+        foreach ($w in @(210, 48, 0)) {
+            $cd = [Windows.Controls.ColumnDefinition]::new()
+            if ($w -eq 0) { $cd.Width = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star) }
+            else { $cd.Width = [Windows.GridLength]::new($w) }
+            [void]$main.ColumnDefinitions.Add($cd)
+        }
+        # 左列: 环图 + 图例
+        $leftStack = [Windows.Controls.StackPanel]::new()
+        $ringGrid = [Windows.Controls.Grid]::new()
+        $ringGrid.Width = 190; $ringGrid.Height = 190
+        $ringGrid.HorizontalAlignment = 'Center'
+        $track = [Windows.Shapes.Ellipse]::new()
+        $track.Width = 177; $track.Height = 177
+        $track.Stroke = Brush '#EDE9E0'; $track.StrokeThickness = 13
+        $track.HorizontalAlignment = 'Center'; $track.VerticalAlignment = 'Center'
+        [void]$ringGrid.Children.Add($track)
+        if ($ringRatio -ge 1.0) {
+            # 全完成: 粉色满环(奖励时刻)
+            $full = [Windows.Shapes.Ellipse]::new()
+            $full.Width = 177; $full.Height = 177
+            $full.Stroke = Brush $script:cPink; $full.StrokeThickness = 13
+            $full.HorizontalAlignment = 'Center'; $full.VerticalAlignment = 'Center'
+            [void]$ringGrid.Children.Add($full)
+        } elseif ($ringRatio -gt 0) {
+            $arcPath = [Windows.Shapes.Path]::new()
+            $arcPath.Stroke = Brush '#6F8A74'; $arcPath.StrokeThickness = 13
+            $arcPath.StrokeStartLineCap = 'Flat'; $arcPath.StrokeEndLineCap = 'Flat'
+            $arcPath.Data = New-ReviewArcGeometry 0.001
+            [void]$ringGrid.Children.Add($arcPath)
+            # 切日环弧300ms EaseOut
+            try {
+                if ($script:reviewRingTimer) { $script:reviewRingTimer.Stop() }
+                $script:ringAnimPath = $arcPath
+                $script:ringAnimTarget = $ringRatio
+                $script:ringAnimStep = 0
+                $rt2 = [Windows.Threading.DispatcherTimer]::new()
+                $rt2.Interval = [TimeSpan]::FromMilliseconds(16)
+                $rt2.Add_Tick({ param($s,$e)
+                    $script:ringAnimStep++
+                    $t = [Math]::Min(1.0, $script:ringAnimStep * 16 / 300.0)
+                    $ease = 1 - [Math]::Pow(1 - $t, 3)
+                    try { $script:ringAnimPath.Data = New-ReviewArcGeometry ($script:ringAnimTarget * $ease) } catch {}
+                    if ($t -ge 1.0) { $s.Stop() }
+                })
+                $script:reviewRingTimer = $rt2
+                $rt2.Start()
+            } catch { $arcPath.Data = New-ReviewArcGeometry $ringRatio }
+        }
+        $centerStack = [Windows.Controls.StackPanel]::new()
+        $centerStack.HorizontalAlignment = 'Center'; $centerStack.VerticalAlignment = 'Center'
+        if ($null -ne $detail -and $doneN -eq 0) {
+            $cTb = New-Text '尚未开始' 15 $script:cInk2 $false
+            $cTb.HorizontalAlignment = 'Center'
+            [void]$centerStack.Children.Add($cTb)
+            $sTb = New-Text "0 / $totalN" 11 $script:cInk2 $false
+            $sTb.Opacity = 0.8; $sTb.HorizontalAlignment = 'Center'
+            $sTb.Margin = [Windows.Thickness]::new(0,6,0,0)
+            [void]$centerStack.Children.Add($sTb)
+        } else {
+            $cTb = New-TextW ([string][int][Math]::Round($ringRatio * 100) + '%') 38 $script:cInk 'Light'
+            $cTb.HorizontalAlignment = 'Center'
+            [void]$centerStack.Children.Add($cTb)
+            $subText = $(if ($null -ne $detail -and $doneN -ge $totalN -and $totalN -gt 0) { '全部完成' } elseif ($null -ne $detail) { "已完成 $doneN / $totalN" } else { '仅保留完成率' })
+            $sTb = New-Text $subText 11 $script:cInk2 $false
+            $sTb.Opacity = 0.8; $sTb.HorizontalAlignment = 'Center'
+            $sTb.Margin = [Windows.Thickness]::new(0,4,0,0)
+            [void]$centerStack.Children.Add($sTb)
+        }
+        [void]$ringGrid.Children.Add($centerStack)
+        [void]$leftStack.Children.Add($ringGrid)
+        # 图例: 圆点+格名+56x3微型进度条+计数; 旧日期一行说明
+        $legend = [Windows.Controls.StackPanel]::new()
+        $legend.Margin = [Windows.Thickness]::new(0,22,0,0)
+        if ($null -ne $detail) {
+            foreach ($rc in ($detail | Sort-Object { [int]$_.slot })) {
+                $slot = [int]$rc.slot
+                $tasks = @($rc.tasks)
+                $doneC = @($tasks | Where-Object { $_.done }).Count
+                $row = [Windows.Controls.Grid]::new()
+                $row.Margin = [Windows.Thickness]::new(0,5,0,5)
+                foreach ($w in @(14, 0, 56, 38)) {
+                    $cd = [Windows.Controls.ColumnDefinition]::new()
+                    if ($w -eq 0) { $cd.Width = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star) }
+                    else { $cd.Width = [Windows.GridLength]::new($w) }
+                    [void]$row.ColumnDefinitions.Add($cd)
+                }
+                $dot = [Windows.Shapes.Ellipse]::new()
+                $dot.Width = 6; $dot.Height = 6
+                $dot.Fill = Brush $script:reviewCatColors[$slot]
+                $dot.VerticalAlignment = 'Center'; $dot.HorizontalAlignment = 'Left'
+                [void]$row.Children.Add($dot)
+                $nameTb = New-Text ([string]$rc.title) 12 $script:cInk $false
+                $nameTb.Opacity = 0.72; $nameTb.VerticalAlignment = 'Center'
+                [Windows.Controls.Grid]::SetColumn($nameTb, 1)
+                [void]$row.Children.Add($nameTb)
+                $barGrid = [Windows.Controls.Grid]::new()
+                $barGrid.Width = 56; $barGrid.Height = 3
+                $barGrid.VerticalAlignment = 'Center'
+                $barTrack = [Windows.Shapes.Rectangle]::new()
+                $barTrack.Height = 3; $barTrack.Fill = Brush '#EDE9E0'
+                [void]$barGrid.Children.Add($barTrack)
+                if ($tasks.Count -gt 0 -and $doneC -gt 0) {
+                    $barFill = [Windows.Shapes.Rectangle]::new()
+                    $barFill.Height = 3
+                    $barFill.Width = 56.0 * $doneC / $tasks.Count
+                    $barFill.Fill = Brush $script:reviewCatColors[$slot]
+                    $barFill.HorizontalAlignment = 'Left'
+                    [void]$barGrid.Children.Add($barFill)
+                }
+                [Windows.Controls.Grid]::SetColumn($barGrid, 2)
+                [void]$row.Children.Add($barGrid)
+                $cntTb = New-Text "$doneC/$($tasks.Count)" 11 $script:cInk2 $false
+                $cntTb.Opacity = 0.8
+                $cntTb.HorizontalAlignment = 'Right'; $cntTb.VerticalAlignment = 'Center'
+                [Windows.Controls.Grid]::SetColumn($cntTb, 3)
+                [void]$row.Children.Add($cntTb)
+                [void]$legend.Children.Add($row)
+            }
+        } else {
+            $noCat = New-Text '该日无分格记录' 11 (Get-AuxColor) $false
+            $noCat.HorizontalAlignment = 'Center'
+            [void]$legend.Children.Add($noCat)
+        }
+        [void]$leftStack.Children.Add($legend)
+        [void]$main.Children.Add($leftStack)
+        # 右侧: 已完成/未完成两列清单(无竖线, 行尾格色小点, 不分组)
+        if ($null -ne $detail) {
+            $doneItems = @(); $missItems = @()
+            foreach ($rc in ($detail | Sort-Object { [int]$_.slot })) {
+                foreach ($rt in @($rc.tasks)) {
+                    $item = [pscustomobject]@{ title = [string]$rt.title; slot = [int]$rc.slot }
+                    if ($rt.done) { $doneItems += $item } else { $missItems += $item }
+                }
+            }
+            $lists = [Windows.Controls.Grid]::new()
+            foreach ($w in @(0, 40, 0)) {
+                $cd = [Windows.Controls.ColumnDefinition]::new()
+                if ($w -eq 0) { $cd.Width = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star) }
+                else { $cd.Width = [Windows.GridLength]::new($w) }
+                [void]$lists.ColumnDefinitions.Add($cd)
+            }
+            $doneExpanded = ($script:reviewExpanded.ContainsKey(99) -and $script:reviewExpanded[99])
+            $colDefs = @(
+                [pscustomobject]@{ col = 0; head = '已完成'; items = $doneItems; isDone = $true },
+                [pscustomobject]@{ col = 2; head = '未完成'; items = $missItems; isDone = $false }
+            )
+            foreach ($colDef in $colDefs) {
+                $col = [Windows.Controls.StackPanel]::new()
+                $hTb = New-TextW $colDef.head 13 $script:cInk 'SemiBold'
+                $hTb.Margin = [Windows.Thickness]::new(0,0,0,8)
+                [void]$col.Children.Add($hTb)
+                $items = @($colDef.items); $isDoneCol = [bool]$colDef.isDone
+                if ($items.Count -eq 0) {
+                    $emptyTb = New-Text $(if ($isDoneCol) { '暂无完成项' } else { '无未完成项' }) 12.5 (Get-AuxColor) $false
+                    [void]$col.Children.Add($emptyTb)
+                } else {
+                    $showN = $items.Count
+                    if ($isDoneCol -and -not $doneExpanded -and $showN -gt 10) { $showN = 10 }
+                    for ($ti = 0; $ti -lt $showN; $ti++) {
+                        $it = $items[$ti]
+                        $row = [Windows.Controls.Grid]::new()
+                        $row.MinHeight = 28
+                        foreach ($w in @(22, 0, 14)) {
+                            $cd = [Windows.Controls.ColumnDefinition]::new()
+                            if ($w -eq 0) { $cd.Width = [Windows.GridLength]::new(1, [Windows.GridUnitType]::Star) }
+                            else { $cd.Width = [Windows.GridLength]::new($w) }
+                            [void]$row.ColumnDefinitions.Add($cd)
+                        }
+                        if ($isDoneCol) { $mark = New-Text '✓' 13 $script:cPink $true }
+                        else { $mark = New-Text '○' 13 $script:cLineStrong $false }
+                        $mark.VerticalAlignment = 'Center'
+                        [void]$row.Children.Add($mark)
+                        $tTb = New-Text $it.title 13 $script:cInk $false
+                        $tTb.Opacity = $(if ($isDoneCol) { 0.65 } else { 0.55 })
+                        $tTb.VerticalAlignment = 'Center'
+                        $tTb.TextTrimming = 'CharacterEllipsis'
+                        [Windows.Controls.Grid]::SetColumn($tTb, 1)
+                        [void]$row.Children.Add($tTb)
+                        $cdot = [Windows.Shapes.Ellipse]::new()
+                        $cdot.Width = 5; $cdot.Height = 5
+                        $cdot.Fill = Brush $script:reviewCatColors[$it.slot]
+                        $cdot.HorizontalAlignment = 'Right'; $cdot.VerticalAlignment = 'Center'
+                        [Windows.Controls.Grid]::SetColumn($cdot, 2)
+                        [void]$row.Children.Add($cdot)
+                        [void]$col.Children.Add($row)
+                    }
+                    if ($isDoneCol -and $items.Count -gt 10) {
+                        $moreTb = New-Text $(if ($doneExpanded) { '收起' } else { "其余 $($items.Count - 10) 项已完成" }) 11 (Get-AuxColor) $false
+                        $moreTb.Margin = [Windows.Thickness]::new(22,6,0,0)
+                        $moreTb.Cursor = [Windows.Input.Cursors]::Hand
+                        $moreTb.Add_MouseLeftButtonDown({ param($s,$e)
+                            $script:reviewExpanded[99] = -not ($script:reviewExpanded.ContainsKey(99) -and $script:reviewExpanded[99])
+                            Render-Review
+                        })
+                        [void]$col.Children.Add($moreTb)
+                    }
+                }
+                [Windows.Controls.Grid]::SetColumn($col, [int]$colDef.col)
+                [void]$lists.Children.Add($col)
+            }
+            $scroll = [Windows.Controls.ScrollViewer]::new()
+            $scroll.VerticalScrollBarVisibility = 'Auto'
+            $scroll.HorizontalScrollBarVisibility = 'Disabled'
+            $scroll.MaxHeight = 430
+            $scroll.Content = $lists
+            [Windows.Controls.Grid]::SetColumn($scroll, 2)
+            [void]$main.Children.Add($scroll)
+        } else {
+            $onlyTb = New-Text '仅保存了完成率' 12.5 $script:cInk2 $false
+            $onlyTb.HorizontalAlignment = 'Center'; $onlyTb.VerticalAlignment = 'Center'
+            [Windows.Controls.Grid]::SetColumn($onlyTb, 2)
+            [void]$main.Children.Add($onlyTb)
+        }
+        [void]$backPanel.Children.Add($main)
     }
     # 底部小结: 所选日往前7天(含所选日)完成率 / 最稳一格 / 有记录天数; 全无数据隐藏
     $sumPlanned = 0; $sumScore = 0.0; $activeDays = 0
