@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV34')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV35')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -55,7 +55,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 34
+$script:appVersion = 35
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -293,6 +293,25 @@ function Migrate-PpureCheckinTask($cats) {
     if ($anchorIdx -ge 0) { $slot0.tasks.Insert($anchorIdx + 1, $row) }
     else { [void]$slot0.tasks.Add($row) }
 }
+function New-VitaminTask {
+    # v35: 日常格加「吃维生素」每日行(她2027-01-01要求, 每日重置打勾)
+    $t = New-TaskObj '吃维生素' $true 'check' '每天吃维生素（D3 随餐 1 粒），吃了打勾。'
+    $t.id = 'daily-vitamin'
+    return $t
+}
+function Migrate-VitaminTask($cats) {
+    $slot0 = $cats | Where-Object { [int]$_.slot -eq 0 } | Select-Object -First 1
+    if (-not $slot0) { return }
+    foreach ($tk in $slot0.tasks) {
+        if (([string]$tk.id) -eq 'daily-vitamin' -or ([string]$tk.title) -eq '吃维生素') { return }
+    }
+    $anchorIdx = -1
+    for ($i = 0; $i -lt $slot0.tasks.Count; $i++) {
+        if (([string]$slot0.tasks[$i].title) -eq '晚上喝镁') { $anchorIdx = $i; break }
+    }
+    if ($anchorIdx -ge 0) { $slot0.tasks.Insert($anchorIdx + 1, (New-VitaminTask)) }
+    else { [void]$slot0.tasks.Add((New-VitaminTask)) }
+}
 function New-DefaultCats {
     $cats = New-Object System.Collections.ArrayList
     $daily = New-CatObj 0 '日常' '' $true
@@ -301,6 +320,7 @@ function New-DefaultCats {
     [void]$daily.tasks.Add((New-PpureCheckinTask))
     [void]$daily.tasks.Add((New-TaskObj '涂大宝' $true 'check'))
     [void]$daily.tasks.Add((New-TaskObj '晚上喝镁' $true 'check'))
+    [void]$daily.tasks.Add((New-VitaminTask))
     [void]$cats.Add($daily)
     $project = New-CatObj 1 '项目' '' $true
     [void]$project.tasks.Add((New-TaskObj '公众号' $true 'check'))
@@ -366,6 +386,7 @@ function Load-Data {
                 Migrate-RestoreFitnessNames $script:cats
                 Migrate-CheckinTasks $script:cats
                 Migrate-PpureCheckinTask $script:cats
+                Migrate-VitaminTask $script:cats
             }
         } catch { $script:cats = New-DefaultCats; $script:dataDate = TodayStr }
     }
@@ -989,7 +1010,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v34" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v35" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
