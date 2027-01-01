@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV35')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV36')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -55,7 +55,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 35
+$script:appVersion = 36
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -295,7 +295,7 @@ function Migrate-PpureCheckinTask($cats) {
 }
 function New-VitaminTask {
     # v35: 日常格加「吃维生素」每日行(她2027-01-01要求, 每日重置打勾)
-    $t = New-TaskObj '吃维生素' $true 'check' '每天吃维生素（D3 随餐 1 粒），吃了打勾。'
+    $t = New-TaskObj '吃维生素' $true 'check' 'D3 随餐 2 粒，维C 1 粒，吃了打勾。'
     $t.id = 'daily-vitamin'
     return $t
 }
@@ -303,7 +303,10 @@ function Migrate-VitaminTask($cats) {
     $slot0 = $cats | Where-Object { [int]$_.slot -eq 0 } | Select-Object -First 1
     if (-not $slot0) { return }
     foreach ($tk in $slot0.tasks) {
-        if (([string]$tk.id) -eq 'daily-vitamin' -or ([string]$tk.title) -eq '吃维生素') { return }
+        if (([string]$tk.id) -eq 'daily-vitamin' -or ([string]$tk.title) -eq '吃维生素') {
+            $tk.note = 'D3 随餐 2 粒，维C 1 粒，吃了打勾。'
+            return
+        }
     }
     $anchorIdx = -1
     for ($i = 0; $i -lt $slot0.tasks.Count; $i++) {
@@ -1010,7 +1013,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v35" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v36" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
