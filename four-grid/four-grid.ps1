@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV42')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV43')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -56,7 +56,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 42
+$script:appVersion = 43
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -142,7 +142,7 @@ function Apply-PaperOpacity {
     try {
         if ($paper -and $paper.Background) {
             $paperOp = $op  # v40: 纸面按档位全量, 刊头/页脚不再单独发虚
-            if ($script:showingBack) { $paperOp = [Math]::Max(0.85, $op) }
+            if ($script:showingBack) { $paperOp = 1.0 }  # v43: 背面全不透明, 她反馈发虚看不清
             $paper.Background.Opacity = $paperOp
         }
     } catch {}
@@ -1156,7 +1156,7 @@ function Render-Front {
         $sc = Get-CatScore $cat
         $totalPlanned += [int]$sc.planned; $totalScore += [double]$sc.score
     }
-    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v42" 11.5 $script:cInk2 $false
+    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v43" 11.5 $script:cInk2 $false
     $countTb.HorizontalAlignment = 'Right'; $countTb.VerticalAlignment = 'Bottom'
     $countTb.Margin = [Windows.Thickness]::new(0,0,0,6)
     [void]$head.Children.Add($countTb)
@@ -1259,7 +1259,7 @@ function Render-Back {
     $head = [Windows.Controls.Grid]::new()
     $head.Cursor = [Windows.Input.Cursors]::SizeAll
     $titleStack = [Windows.Controls.StackPanel]::new()
-    [void]$titleStack.Children.Add((New-TextW 'L A S T  3 0  D A Y S' 9.5 (Get-AuxColor) 'Medium'))
+    [void]$titleStack.Children.Add((New-TextW 'L A S T  3 0  D A Y S' 9.5 $script:cInk2 'Medium'))
     $titleTb = New-TextW '近 30 天' 22 $script:cInk 'SemiBold'
     $titleTb.Margin = [Windows.Thickness]::new(0,4,0,0)
     [void]$titleStack.Children.Add($titleTb)
@@ -1354,22 +1354,22 @@ function Render-Back {
     foreach ($st in @(@($rateText,'C O M P L E T I O N'), @([string]$streak,'S T R E A K · D A Y S'), @($avgText,'P E R  D A Y'))) {
         $stStack = [Windows.Controls.StackPanel]::new()
         $stStack.Margin = [Windows.Thickness]::new(0,0,56,0)
-        [void]$stStack.Children.Add((New-TextW $st[0] 32 $script:cInk 'Light'))
-        $lab = New-TextW $st[1] 9.5 (Get-AuxColor) 'Medium'
+        [void]$stStack.Children.Add((New-TextW $st[0] 36 $script:cInk 'Light'))
+        $lab = New-TextW $st[1] 9.5 $script:cInk2 'Medium'
         $lab.Margin = [Windows.Thickness]::new(0,4,0,0)
         [void]$stStack.Children.Add($lab)
         [void]$stats.Children.Add($stStack)
     }
     [void]$backPanel.Children.Add($stats)
     # 图表区
-    $chartW = 952.0; $plotH = 330.0
+    $chartW = 952.0; $plotH = 380.0
     $canvas = [Windows.Controls.Canvas]::new()
     $canvas.Width = $chartW; $canvas.Height = $plotH + 26
     $canvas.HorizontalAlignment = 'Center'
     $barHolders = @()
     if ($form -eq 'BARS') {
         # 柱宽10间距6直角, 灰阶+今天粉, 基线一条, 空日2px短横
-        $barW = 10.0; $gap = 6.0
+        $barW = 14.0; $gap = 8.0
         $totalW = 30 * $barW + 29 * $gap
         $x0 = ($chartW - $totalW) / 2
         for ($i = 0; $i -lt 30; $i++) {
@@ -1381,7 +1381,7 @@ function Render-Back {
             $bar.Width = $barW; $bar.Height = $h
             if ($i -eq 29) { $bar.Background = Brush $script:cPink }
             elseif ($null -ne $d.ratio -and $d.ratio -ge 0.8) { $bar.Background = Brush $script:cInk2 }
-            else { $bar.Background = Brush '#D8D2C4' }
+            else { $bar.Background = Brush '#B9B09A' }
             $bar.ToolTip = $d.tip
             $holder = [Windows.Controls.Grid]::new()
             $holder.Width = $barW; $holder.Height = $plotH
@@ -1402,7 +1402,7 @@ function Render-Back {
         foreach ($i in @(0, 14, 29)) {
             $d = $days[$i]
             if ($i -eq 29) { $lb = New-Text '今天' 10.5 $script:cPink $false }
-            else { $lb = New-Text "$($d.date.Month)/$($d.date.Day)" 10.5 (Get-AuxColor) $false }
+            else { $lb = New-Text "$($d.date.Month)/$($d.date.Day)" 10.5 $script:cInk2 $false }
             $lb.Width = 60; $lb.TextAlignment = 'Center'
             [Windows.Controls.Canvas]::SetLeft($lb, $x0 + $i * ($barW + $gap) + $barW / 2 - 30)
             [Windows.Controls.Canvas]::SetTop($lb, $plotH + 8)
@@ -1410,20 +1410,20 @@ function Render-Back {
         }
     } elseif ($form -eq 'CALENDAR') {
         # 热力格 7列x5行, 四档灰阶, 今天粉描边; 按周几对齐, 空位留空
-        $cellW = 34.0; $gap = 6.0
+        $cellW = 44.0; $gap = 8.0
         $totalW = 7 * $cellW + 6 * $gap
         $x0 = ($chartW - $totalW) / 2
         $y0 = 30.0
         $dowLabels = @('M O N','T U E','W E D','T H U','F R I','S A T','S U N')
         for ($c = 0; $c -lt 7; $c++) {
-            $lb = New-TextW $dowLabels[$c] 9.5 (Get-AuxColor) 'Medium'
+            $lb = New-TextW $dowLabels[$c] 9.5 $script:cInk2 'Medium'
             $lb.Width = $cellW; $lb.TextAlignment = 'Center'
             [Windows.Controls.Canvas]::SetLeft($lb, $x0 + $c * ($cellW + $gap))
             [Windows.Controls.Canvas]::SetTop($lb, 0)
             [void]$canvas.Children.Add($lb)
         }
         $firstDow = ([int]$start.DayOfWeek + 6) % 7
-        $heatCols = @('#EDE9E0','#D8D2C4','#A8A294','#5C574E')
+        $heatCols = @('#DDD6C6','#B9B09A','#8A8271','#45413A')
         for ($i = 0; $i -lt 30; $i++) {
             $d = $days[$i]
             $pos = $firstDow + $i
@@ -1437,7 +1437,8 @@ function Render-Back {
                 if ($d.ratio -gt 0 -and $lvl -eq 0) { $lvl = 1 }
                 $sq.Background = Brush $heatCols[$lvl]
             }
-            if ($i -eq 29) { $sq.BorderBrush = Brush $script:cPink; $sq.BorderThickness = [Windows.Thickness]::new(1.5) }
+            $sq.BorderBrush = Brush $script:cLineStrong; $sq.BorderThickness = [Windows.Thickness]::new(1)
+            if ($i -eq 29) { $sq.BorderBrush = Brush $script:cPink; $sq.BorderThickness = [Windows.Thickness]::new(2) }
             $sq.ToolTip = $d.tip
             $sq.Cursor = [Windows.Input.Cursors]::Hand
             $sq.Tag = $d.date.ToString('yyyy-MM-dd')
@@ -1452,9 +1453,9 @@ function Render-Back {
         $ref = [Windows.Shapes.Line]::new()
         $ref.X1 = $x0; $ref.X2 = $x0 + $plotW
         $ref.Y1 = $plotH / 2; $ref.Y2 = $plotH / 2
-        $ref.Stroke = Brush $script:cLine; $ref.StrokeThickness = 1
+        $ref.Stroke = Brush $script:cLineStrong; $ref.StrokeThickness = 1
         [void]$canvas.Children.Add($ref)
-        $refLb = New-Text '50%' 10.5 (Get-AuxColor) $false
+        $refLb = New-Text '50%' 10.5 $script:cInk2 $false
         [Windows.Controls.Canvas]::SetLeft($refLb, $x0 + $plotW + 8)
         [Windows.Controls.Canvas]::SetTop($refLb, $plotH / 2 - 8)
         [void]$canvas.Children.Add($refLb)
@@ -1479,7 +1480,7 @@ function Render-Back {
         if ($avgPts.Count -ge 2) {
             $avgLine = [Windows.Shapes.Polyline]::new()
             foreach ($pt in $avgPts) { [void]$avgLine.Points.Add($pt) }
-            $avgLine.Stroke = Brush $script:cLineStrong; $avgLine.StrokeThickness = 1
+            $avgLine.Stroke = Brush $script:cInk2; $avgLine.StrokeThickness = 1.5
             $dash = [Windows.Media.DoubleCollection]::new()
             [void]$dash.Add(4.0); [void]$dash.Add(4.0)
             $avgLine.StrokeDashArray = $dash
@@ -1488,22 +1489,22 @@ function Render-Back {
         if ($pts.Count -ge 2) {
             $line = [Windows.Shapes.Polyline]::new()
             foreach ($pt in $pts) { [void]$line.Points.Add($pt) }
-            $line.Stroke = Brush $script:cInk; $line.StrokeThickness = 1.5
+            $line.Stroke = Brush $script:cInk; $line.StrokeThickness = 2.5
             $line.StrokeLineJoin = 'Round'
             [void]$canvas.Children.Add($line)
         }
         if ($null -ne $days[29].ratio) {
             $dot = [Windows.Shapes.Ellipse]::new()
-            $dot.Width = 8; $dot.Height = 8; $dot.Fill = Brush $script:cPink
+            $dot.Width = 10; $dot.Height = 10; $dot.Fill = Brush $script:cPink
             $dot.ToolTip = $days[29].tip
-            [Windows.Controls.Canvas]::SetLeft($dot, $x0 + $plotW - 4)
-            [Windows.Controls.Canvas]::SetTop($dot, $plotH - $days[29].ratio * $plotH - 4)
+            [Windows.Controls.Canvas]::SetLeft($dot, $x0 + $plotW - 5)
+            [Windows.Controls.Canvas]::SetTop($dot, $plotH - $days[29].ratio * $plotH - 5)
             [void]$canvas.Children.Add($dot)
         }
         foreach ($i in @(0, 14, 29)) {
             $d = $days[$i]
             if ($i -eq 29) { $lb = New-Text '今天' 10.5 $script:cPink $false }
-            else { $lb = New-Text "$($d.date.Month)/$($d.date.Day)" 10.5 (Get-AuxColor) $false }
+            else { $lb = New-Text "$($d.date.Month)/$($d.date.Day)" 10.5 $script:cInk2 $false }
             $lb.Width = 60; $lb.TextAlignment = 'Center'
             [Windows.Controls.Canvas]::SetLeft($lb, $x0 + $plotW * $i / 29 - 30)
             [Windows.Controls.Canvas]::SetTop($lb, $plotH + 8)
@@ -1511,7 +1512,7 @@ function Render-Back {
         }
     } else {
         # DOTS: 每天一列, 每项一点; 历史只存 planned/score, 点数按 planned(封顶14)折算, 实心数=round(score)
-        $colPitch = 28.0
+        $colPitch = 32.0
         $totalW = 29 * $colPitch
         $x0 = ($chartW - $totalW) / 2
         for ($i = 0; $i -lt 30; $i++) {
@@ -1519,20 +1520,20 @@ function Render-Back {
             $rows = [Math]::Min(14, [Math]::Max(1, $d.planned))
             $filled = 0
             if ($d.planned -gt 0) { $filled = [int][Math]::Round($d.score / $d.planned * $rows) }
-            $colH = $rows * 16
+            $colH = $rows * 22
             $yTop = ($plotH - $colH) / 2
             for ($r = 0; $r -lt $rows; $r++) {
                 $pt = [Windows.Shapes.Ellipse]::new()
-                $pt.Width = 5; $pt.Height = 5
+                $pt.Width = 7; $pt.Height = 7
                 if ($r -lt $filled) {
                     if ($i -eq 29) { $pt.Fill = Brush $script:cPink } else { $pt.Fill = Brush $script:cInk }
                 } else {
                     $pt.Fill = [Windows.Media.Brushes]::Transparent
-                    $pt.Stroke = Brush $script:cLineStrong; $pt.StrokeThickness = 1
+                    $pt.Stroke = Brush $script:cInk2; $pt.StrokeThickness = 1.2
                 }
                 $pt.ToolTip = $d.tip
-                [Windows.Controls.Canvas]::SetLeft($pt, $x0 + $i * $colPitch - 2.5)
-                [Windows.Controls.Canvas]::SetTop($pt, $yTop + $r * 16)
+                [Windows.Controls.Canvas]::SetLeft($pt, $x0 + $i * $colPitch - 3.5)
+                [Windows.Controls.Canvas]::SetTop($pt, $yTop + $r * 22)
                 [void]$canvas.Children.Add($pt)
             }
         }
@@ -1551,7 +1552,7 @@ function Render-Back {
         foreach ($i in @(0, 14, 29)) {
             $d = $days[$i]
             if ($i -eq 29) { $lb = New-Text '今天' 10.5 $script:cPink $false }
-            else { $lb = New-Text "$($d.date.Month)/$($d.date.Day)" 10.5 (Get-AuxColor) $false }
+            else { $lb = New-Text "$($d.date.Month)/$($d.date.Day)" 10.5 $script:cInk2 $false }
             $lb.Width = 60; $lb.TextAlignment = 'Center'
             [Windows.Controls.Canvas]::SetLeft($lb, $x0 + $i * $colPitch - 30)
             [Windows.Controls.Canvas]::SetTop($lb, $plotH + 8)
@@ -1560,7 +1561,7 @@ function Render-Back {
     }
     [void]$backPanel.Children.Add($canvas)
     if ($recordedDays -lt 3) {
-        $gentle = New-Text '记录正在慢慢积累，过几天这里会长出趋势' 11.5 (Get-AuxColor) $false
+        $gentle = New-Text '记录正在慢慢积累，过几天这里会长出趋势' 11.5 $script:cInk2 $false
         $gentle.HorizontalAlignment = 'Center'
         $gentle.Margin = [Windows.Thickness]::new(0,10,0,0)
         [void]$backPanel.Children.Add($gentle)
@@ -1569,7 +1570,7 @@ function Render-Back {
     $legend = [Windows.Controls.StackPanel]::new()
     $legend.Orientation = 'Horizontal'
     $legend.Margin = [Windows.Thickness]::new(0,16,0,0)
-    foreach ($lg in @(@('#D8D2C4','一般'), @($script:cInk2,'完成率 ≥80%'), @($script:cPink,'今天'))) {
+    foreach ($lg in @(@('#B9B09A','一般'), @($script:cInk2,'完成率 ≥80%'), @($script:cPink,'今天'))) {
         $sw = [Windows.Controls.Border]::new()
         $sw.Width = 10; $sw.Height = 10
         $sw.Background = Brush $lg[0]
@@ -1583,12 +1584,12 @@ function Render-Back {
     [void]$backPanel.Children.Add($legend)
     # 页脚
     $footLine = [Windows.Shapes.Rectangle]::new()
-    $footLine.Height = 1; $footLine.Fill = Brush $script:cLine
+    $footLine.Height = 1; $footLine.Fill = Brush $script:cLineStrong
     $footLine.Margin = [Windows.Thickness]::new(0,16,0,10)
     [void]$backPanel.Children.Add($footLine)
     $footer = [Windows.Controls.Grid]::new()
-    [void]$footer.Children.Add((New-Text '慢慢来，记录本身就是积累' 10.5 (Get-AuxColor) $false))
-    $rangeTb = New-Text "$($start.Month)月$($start.Day)日 — $($today.Month)月$($today.Day)日" 10.5 (Get-AuxColor) $false
+    [void]$footer.Children.Add((New-Text '慢慢来，记录本身就是积累' 10.5 $script:cInk2 $false))
+    $rangeTb = New-Text "$($start.Month)月$($start.Day)日 — $($today.Month)月$($today.Day)日" 10.5 $script:cInk2 $false
     $rangeTb.HorizontalAlignment = 'Right'
     [void]$footer.Children.Add($rangeTb)
     [void]$backPanel.Children.Add($footer)
