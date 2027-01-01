@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV38')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV39')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -55,7 +55,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 38
+$script:appVersion = 39
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -779,18 +779,24 @@ function New-TaskRow($cat, $task, [double]$titleMaxWidth = 340) {
     }
     $pair = [pscustomobject]@{ cat = $cat; task = $task }
     # 勾选框
+    # v39: 外层24x28透明热区, 内层14x14视觉框, 防小框点不中
     $box = [Windows.Controls.Border]::new()
-    $box.Width = 14; $box.Height = 14; $box.CornerRadius = [Windows.CornerRadius]::new(2)
+    $box.Width = 24; $box.Height = 28
     $box.Cursor = [Windows.Input.Cursors]::Hand; $box.Tag = $pair
     $box.VerticalAlignment = 'Center'; $box.HorizontalAlignment = 'Left'
     $box.Background = [Windows.Media.Brushes]::Transparent
-    $box.BorderBrush = Brush $script:cLineStrong; $box.BorderThickness = [Windows.Thickness]::new(1)
+    $inner = [Windows.Controls.Border]::new()
+    $inner.Width = 14; $inner.Height = 14; $inner.CornerRadius = [Windows.CornerRadius]::new(2)
+    $inner.HorizontalAlignment = 'Left'; $inner.VerticalAlignment = 'Center'
+    $inner.Background = [Windows.Media.Brushes]::Transparent
+    $inner.BorderBrush = Brush $script:cLineStrong; $inner.BorderThickness = [Windows.Thickness]::new(1)
     if ($task.done) {
         $mark = New-TextW '✓' 11 $script:cPink 'SemiBold'
         $mark.HorizontalAlignment = 'Center'; $mark.VerticalAlignment = 'Center'
         $mark.Margin = [Windows.Thickness]::new(0,-2,0,0)
-        $box.Child = $mark
+        $inner.Child = $mark
     }
+    $box.Child = $inner
     $box.Add_MouseLeftButtonDown({ param($s,$e) Toggle-Task $s.Tag.cat $s.Tag.task })
     [Windows.Controls.Grid]::SetColumn($box, 0); [void]$row.Children.Add($box)
     # 标题(喝水带进度点)
@@ -1086,7 +1092,7 @@ function Render-Front {
         $sc = Get-CatScore $cat
         $totalPlanned += [int]$sc.planned; $totalScore += [double]$sc.score
     }
-    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v38" 11.5 $script:cInk2 $false
+    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v39" 11.5 $script:cInk2 $false
     $countTb.HorizontalAlignment = 'Right'; $countTb.VerticalAlignment = 'Bottom'
     $countTb.Margin = [Windows.Thickness]::new(0,0,0,6)
     [void]$head.Children.Add($countTb)
