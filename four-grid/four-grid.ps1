@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV36')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV37')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -55,7 +55,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 36
+$script:appVersion = 37
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -96,6 +96,7 @@ $script:reallyExit = $false
 $script:showingBack = $false
 $script:flipping = $false
 $script:addingCat = $null
+$script:editingTask = $null
 $script:namingCat = $null
 # 四个格子的趋势图分段颜色: 日常绿 / 项目粉 / 预留两格的柔和色
 $script:slotColors = @('#9CAD91', '#D4A9A5', '#CFC0A4', '#A9B6C4')
@@ -784,6 +785,32 @@ function New-TaskRow($cat, $task, [double]$titleMaxWidth = 340) {
     $displayTitle = [string]$task.title
     $acidNight = ($displayTitle -eq '涂大宝') -and ((Get-Date).DayOfWeek -in @([DayOfWeek]::Tuesday, [DayOfWeek]::Friday))
     if ($acidNight) { $displayTitle = '酸夜：擦T区+涂大宝' }
+    if ($script:editingTask -eq $task) {
+        $editWrap = New-InlineInput '改任务名, 回车确定, Esc 取消'
+        $etb = $editWrap.Child
+        $etb.Text = [string]$task.title; $etb.Tag = $pair; $etb.Width = $titleMaxWidth
+        $etb.Add_KeyDown({ param($s,$e)
+            if ($e.Key -eq 'Return') {
+                $name = $s.Text.Trim()
+                if ($name) { $s.Tag.task.title = $name }
+                $script:editingTask = $null; Save-All; Render-Front; $e.Handled = $true
+            } elseif ($e.Key -eq 'Escape') {
+                $script:editingTask = $null; Render-Front; $e.Handled = $true
+            }
+        })
+        $etb.Add_Loaded({ param($s,$e) $s.Focus(); $s.SelectAll() })
+        [void]$titlePanel.Children.Add($editWrap)
+        [Windows.Controls.Grid]::SetColumn($titlePanel, 1); [void]$row.Children.Add($titlePanel)
+        $pillE = [Windows.Controls.Border]::new()
+        $pillE.CornerRadius = [Windows.CornerRadius]::new(9)
+        $pillE.Padding = [Windows.Thickness]::new(8,1,4,1)
+        $pillE.Margin = [Windows.Thickness]::new(-8,0,-4,0)
+        $pillEBg = Brush '#FFFFFF'
+        $pillEBg.Opacity = [Math]::Min(0.85, (1.0 - (Get-PaperOpacity)) * 0.68 + 0.25)
+        $pillE.Background = $pillEBg
+        $pillE.Child = $row
+        return $pillE
+    }
     $titleTb = New-Text $displayTitle 14 $(if ((Get-PaperOpacity) -lt 0.6) { '#33302A' } else { '#494840' }) $false
     $titleTb.Cursor = [Windows.Input.Cursors]::Hand; $titleTb.Tag = $pair
     $titleTb.TextTrimming = 'CharacterEllipsis'; $titleTb.MaxWidth = $titleMaxWidth
@@ -842,6 +869,41 @@ function New-TaskRow($cat, $task, [double]$titleMaxWidth = 340) {
     $pillBg.Opacity = [Math]::Min(0.62, (1.0 - (Get-PaperOpacity)) * 0.68)
     $pill.Background = $pillBg
     $pill.Child = $row
+    # v37: 右键菜单 编辑/上移/下移/移到其他格/删除(她2027-01-01要求可编辑可移动)
+    $menu = [Windows.Controls.ContextMenu]::new()
+    $miEdit = [Windows.Controls.MenuItem]::new(); $miEdit.Header = '编辑任务名'; $miEdit.Tag = $pair
+    $miEdit.Add_Click({ param($s,$e) $script:editingTask = $s.Tag.task; Render-Front })
+    [void]$menu.Items.Add($miEdit)
+    $miUp = [Windows.Controls.MenuItem]::new(); $miUp.Header = '上移'; $miUp.Tag = $pair
+    $miUp.Add_Click({ param($s,$e)
+        $list = $s.Tag.cat.tasks; $idx = $list.IndexOf($s.Tag.task)
+        if ($idx -gt 0) { $list.RemoveAt($idx); $list.Insert($idx - 1, $s.Tag.task); Save-All; Render-Front }
+    })
+    [void]$menu.Items.Add($miUp)
+    $miDown = [Windows.Controls.MenuItem]::new(); $miDown.Header = '下移'; $miDown.Tag = $pair
+    $miDown.Add_Click({ param($s,$e)
+        $list = $s.Tag.cat.tasks; $idx = $list.IndexOf($s.Tag.task)
+        if ($idx -ge 0 -and $idx -lt $list.Count - 1) { $list.RemoveAt($idx); $list.Insert($idx + 1, $s.Tag.task); Save-All; Render-Front }
+    })
+    [void]$menu.Items.Add($miDown)
+    $miMove = [Windows.Controls.MenuItem]::new(); $miMove.Header = '移到其他格'
+    foreach ($dest in $script:cats) {
+        if ($dest -eq $cat -or -not $dest.enabled) { continue }
+        $miDest = [Windows.Controls.MenuItem]::new()
+        $miDest.Header = [string]$dest.title
+        $miDest.Tag = [pscustomobject]@{ pair = $pair; dest = $dest }
+        $miDest.Add_Click({ param($s,$e)
+            [void]$s.Tag.pair.cat.tasks.Remove($s.Tag.pair.task)
+            [void]$s.Tag.dest.tasks.Add($s.Tag.pair.task)
+            Save-All; Render-Front
+        })
+        [void]$miMove.Items.Add($miDest)
+    }
+    [void]$menu.Items.Add($miMove)
+    $miDel = [Windows.Controls.MenuItem]::new(); $miDel.Header = '删除'; $miDel.Tag = $pair
+    $miDel.Add_Click({ param($s,$e) [void]$s.Tag.cat.tasks.Remove($s.Tag.task); Save-All; Render-Front })
+    [void]$menu.Items.Add($miDel)
+    $pill.ContextMenu = $menu
     return $pill
 }
 function New-Cell($cat) {
@@ -1013,7 +1075,7 @@ function Render-Front {
     [void]$head.Children.Add($title)
     $right = [Windows.Controls.StackPanel]::new()
     $right.Orientation = 'Horizontal'; $right.HorizontalAlignment = 'Right'
-    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v36" 12 '#969388' $false
+    $dateTb = New-Text "$($now.Month)月$($now.Day)日 · v37" 12 '#969388' $false
     [void]$right.Children.Add($dateTb)
     [void]$head.Children.Add($right)
     $head.Add_MouseLeftButtonDown({ param($s,$e)
