@@ -20,7 +20,7 @@ public static class NyxDpi {
 } catch {}
 
 # 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV39')
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV40')
 if (-not $script:mutex.WaitOne(0)) { exit }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -55,7 +55,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 39
+$script:appVersion = 40
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -136,7 +136,7 @@ function Apply-PaperOpacity {
     $op = Get-PaperOpacity
     try {
         if ($paper -and $paper.Background) {
-            $paperOp = $op * 0.35
+            $paperOp = $op  # v40: 纸面按档位全量, 刊头/页脚不再单独发虚
             if ($script:showingBack) { $paperOp = [Math]::Max(0.85, $op) }
             $paper.Background.Opacity = $paperOp
         }
@@ -1092,7 +1092,7 @@ function Render-Front {
         $sc = Get-CatScore $cat
         $totalPlanned += [int]$sc.planned; $totalScore += [double]$sc.score
     }
-    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v39" 11.5 $script:cInk2 $false
+    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v40" 11.5 $script:cInk2 $false
     $countTb.HorizontalAlignment = 'Right'; $countTb.VerticalAlignment = 'Bottom'
     $countTb.Margin = [Windows.Thickness]::new(0,0,0,6)
     [void]$head.Children.Add($countTb)
