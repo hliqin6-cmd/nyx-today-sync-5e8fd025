@@ -25,7 +25,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 # ——这就是「昨天加的任务今天没了、移动过的任务第二天回原位」的根源之一。
 # WaitOne 等5秒: 自动更新时旧进程先拉起新进程再退出, 新进程等旧的退出释放锁;
 # 旧进程没正常释放锁就退出时 WaitOne 抛 AbandonedMutexException, 那也算拿到锁。
-# 更新标记 NyxDesktopFourGridSingleInstanceV47: 旧版自动更新校验认这个字符串, 勿删;
+# 更新标记 NyxDesktopFourGridSingleInstanceV48: 旧版自动更新校验认这个字符串, 勿删;
 # 以后升版时同步改这里的版本号(与 appVersion、版本标签三处一致)。
 $script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstance')
 $mutexAcquired = $false
@@ -99,7 +99,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 47
+$script:appVersion = 48
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -384,6 +384,36 @@ function Migrate-VitaminTask($cats) {
     if ($anchorIdx -ge 0) { $slot0.tasks.Insert($anchorIdx + 1, (New-VitaminTask)) }
     else { [void]$slot0.tasks.Add((New-VitaminTask)) }
 }
+function New-VaselineTask {
+    # v48: 日常格左列加「凡士林护唇」每日行(她2027-01-02要求, 每日重置打勾)
+    $t = New-TaskObj '凡士林护唇' $true 'check' '睡前厚涂一层当唇膜，别舔、别撕死皮，涂了打勾。'
+    $t.id = 'daily-vaseline'
+    return $t
+}
+function Migrate-VaselineTask($cats) {
+    # v48: 全表查存在, 她把凡士林护唇移到别的格, 重启不能在日常格再补一行重复的(同 v47 吃维生素)
+    $slot0 = $cats | Where-Object { [int]$_.slot -eq 0 } | Select-Object -First 1
+    if (-not $slot0) { return }
+    foreach ($cat in $cats) {
+        foreach ($tk in $cat.tasks) {
+            if (([string]$tk.id) -eq 'daily-vaseline' -or ([string]$tk.title) -eq '凡士林护唇') {
+                $tk.note = '睡前厚涂一层当唇膜，别舔、别撕死皮，涂了打勾。'
+                return
+            }
+        }
+    }
+    # 位置: 「涂大宝」之后、「晚上喝镁」之前(晚间护理顺序); 酸夜只改涂大宝的显示标题, 存的标题不变, 锚点不受影响
+    $anchorIdx = -1
+    for ($i = 0; $i -lt $slot0.tasks.Count; $i++) {
+        if (([string]$slot0.tasks[$i].title) -eq '涂大宝') { $anchorIdx = $i; break }
+    }
+    if ($anchorIdx -ge 0) { $slot0.tasks.Insert($anchorIdx + 1, (New-VaselineTask)); return }
+    for ($i = 0; $i -lt $slot0.tasks.Count; $i++) {
+        if (([string]$slot0.tasks[$i].title) -eq '晚上喝镁') { $anchorIdx = $i; break }
+    }
+    if ($anchorIdx -ge 0) { $slot0.tasks.Insert($anchorIdx, (New-VaselineTask)) }
+    else { [void]$slot0.tasks.Add((New-VaselineTask)) }
+}
 function New-DefaultCats {
     $cats = New-Object System.Collections.ArrayList
     $daily = New-CatObj 0 '日常' '' $true
@@ -391,6 +421,7 @@ function New-DefaultCats {
     foreach ($ct in (New-CheckinTasks)) { [void]$daily.tasks.Add($ct) }
     [void]$daily.tasks.Add((New-PpureCheckinTask))
     [void]$daily.tasks.Add((New-TaskObj '涂大宝' $true 'check'))
+    [void]$daily.tasks.Add((New-VaselineTask))
     [void]$daily.tasks.Add((New-TaskObj '晚上喝镁' $true 'check'))
     [void]$daily.tasks.Add((New-VitaminTask))
     [void]$cats.Add($daily)
@@ -497,6 +528,7 @@ function Load-Data {
     Migrate-CheckinTasks $script:cats
     Migrate-PpureCheckinTask $script:cats
     Migrate-VitaminTask $script:cats
+    Migrate-VaselineTask $script:cats
 }
 function Load-History {
     $script:history = @{}
@@ -1304,7 +1336,7 @@ function Render-Front {
         $sc = Get-CatScore $cat
         $totalPlanned += [int]$sc.planned; $totalScore += [double]$sc.score
     }
-    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v47" 11.5 $script:cInk2 $false
+    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v48" 11.5 $script:cInk2 $false
     $countTb.HorizontalAlignment = 'Right'; $countTb.VerticalAlignment = 'Bottom'
     $countTb.Margin = [Windows.Thickness]::new(0,0,0,6)
     [void]$head.Children.Add($countTb)
