@@ -1,5 +1,5 @@
 ﻿# Nyx 桌面四宫格 - 一张白纸贴在桌面右侧, 正面四格, 背面近30天趋势
-# 数据只存在本机: data.json / history.json / settings.json
+# 数据只存在本机 %LOCALAPPDATA%\NyxDesktopFourGrid: data.json / history.json / review.json / settings.json
 # 运行: powershell -STA -ExecutionPolicy Bypass -File four-grid.ps1
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName PresentationCore
@@ -19,16 +19,59 @@ public static class NyxDpi {
     if (-not [NyxDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { [void][NyxDpi]::SetProcessDPIAware() }
 } catch {}
 
-# 单实例: 已经开着一个就不再开第二个(v11 换了新名字, 旧版实例再也挡不住新版)
-$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstanceV46')
-if (-not $script:mutex.WaitOne(0)) { exit }
-
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$dataPath = Join-Path $scriptDir 'data.json'
-$historyPath = Join-Path $scriptDir 'history.json'
-$reviewPath = Join-Path $scriptDir 'review.json'  # v41 回顾: 最近30天任务明细快照
-$settingsPath = Join-Path $scriptDir 'settings.json'
-$errorLogPath = Join-Path $scriptDir 'error.log'
+# 单实例 v47: 锁名固定, 不再每版换名。旧版每版换名, 新旧两个实例能同时跑,
+# 旧实例拿着旧数据, 它下一次保存(同步/跨天/打勾)就把她新加的任务和移动过的位置整份覆盖回去
+# ——这就是「昨天加的任务今天没了、移动过的任务第二天回原位」的根源之一。
+# WaitOne 等5秒: 自动更新时旧进程先拉起新进程再退出, 新进程等旧的退出释放锁;
+# 旧进程没正常释放锁就退出时 WaitOne 抛 AbandonedMutexException, 那也算拿到锁。
+# 更新标记 NyxDesktopFourGridSingleInstanceV47: 旧版自动更新校验认这个字符串, 勿删;
+# 以后升版时同步改这里的版本号(与 appVersion、版本标签三处一致)。
+$script:mutex = [System.Threading.Mutex]::new($false, 'NyxDesktopFourGridSingleInstance')
+$mutexAcquired = $false
+try { $mutexAcquired = $script:mutex.WaitOne(5000) }
+catch [System.Threading.AbandonedMutexException] { $mutexAcquired = $true }
+if (-not $mutexAcquired) { exit }
+
+# 数据目录 v47: 固定放 %LOCALAPPDATA%\NyxDesktopFourGrid, 不再跟程序文件夹走。
+# 以前 data.json 在程序文件夹里, 她从另一个文件夹/新解压的包打开就是另一份数据,
+# 手动任务和移动位置看起来就像「第二天没了/回原位」。固定目录后所有入口共用一份数据。
+# 首次运行把旧位置(程序文件夹 / 开机启动项指向的文件夹)里最新的一份迁过来, 旧文件原样留作备份;
+# 固定目录已有数据就绝不覆盖。
+$dataDir = $scriptDir
+if ($env:LOCALAPPDATA) {
+    $dataDir = Join-Path $env:LOCALAPPDATA 'NyxDesktopFourGrid'
+    try { if (-not (Test-Path $dataDir)) { New-Item -ItemType Directory -Path $dataDir -Force | Out-Null } } catch {}
+    if (-not (Test-Path $dataDir)) { $dataDir = $scriptDir }
+}
+if ($dataDir -ne $scriptDir) {
+    $candidateDirs = @($scriptDir)
+    try {
+        $runCmd = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'NyxDesktopFourGrid' -ErrorAction Stop).NyxDesktopFourGrid
+        if ($runCmd -match '"([^"]+four-grid\.ps1)"') {
+            $autoDir = Split-Path -Parent $Matches[1]
+            if ($autoDir -and $autoDir -ne $scriptDir -and (Test-Path $autoDir)) { $candidateDirs += $autoDir }
+        }
+    } catch {}
+    foreach ($fname in @('data.json', 'history.json', 'review.json', 'settings.json')) {
+        $destFile = Join-Path $dataDir $fname
+        if (Test-Path $destFile) { continue }
+        $bestFile = $null; $bestTime = $null
+        foreach ($candDir in $candidateDirs) {
+            $candFile = Join-Path $candDir $fname
+            if (Test-Path $candFile) {
+                $candTime = (Get-Item $candFile).LastWriteTime
+                if ($null -eq $bestTime -or $candTime -gt $bestTime) { $bestFile = $candFile; $bestTime = $candTime }
+            }
+        }
+        if ($bestFile) { try { Copy-Item $bestFile $destFile -Force } catch {} }
+    }
+}
+$dataPath = Join-Path $dataDir 'data.json'
+$historyPath = Join-Path $dataDir 'history.json'
+$reviewPath = Join-Path $dataDir 'review.json'  # v41 回顾: 最近30天任务明细快照
+$settingsPath = Join-Path $dataDir 'settings.json'
+$errorLogPath = Join-Path $dataDir 'error.log'
 # 开机自动出现: 注册到当前用户启动项(不用管理员权限), 托盘菜单可关
 $script:autoStartName = 'NyxDesktopFourGrid'
 function Get-AutoStart {
@@ -56,7 +99,7 @@ try {
     }
 } catch {}
 if (-not $script:autoStartOff) { Set-AutoStart $true }
-$script:appVersion = 46
+$script:appVersion = 47
 # GitHub 自动更新: 只认 Nyx 签名过的新版, 验不过就继续用当前版, 数据文件永不覆盖
 $script:updateManifestUrls = @(
     'https://raw.githubusercontent.com/hliqin6-cmd/nyx-today-sync-5e8fd025/main/four-grid/update.json',
@@ -246,13 +289,17 @@ function New-CheckinTasks {
 }
 function Migrate-CheckinTasks($cats) {
     # v27: 日常格没有这两行就补上(插在喝水行之后, 找不到喝水加到末尾); 已有就不动, 保留她的打勾
+    # v47: 全表查存在——她把签到行移到别的格, 重启不能在日常格再补一行重复的
     $slot0 = $cats | Where-Object { [int]$_.slot -eq 0 } | Select-Object -First 1
     if (-not $slot0) { return }
     $missing = New-Object System.Collections.ArrayList
     foreach ($nt in (New-CheckinTasks)) {
         $exists = $false
-        foreach ($tk in $slot0.tasks) {
-            if (([string]$tk.id) -eq $nt.id -or ([string]$tk.title) -eq $nt.title) { $exists = $true; break }
+        foreach ($cat in $cats) {
+            foreach ($tk in $cat.tasks) {
+                if (([string]$tk.id) -eq $nt.id -or ([string]$tk.title) -eq $nt.title) { $exists = $true; break }
+            }
+            if ($exists) { break }
         }
         if (-not $exists) { [void]$missing.Add($nt) }
     }
@@ -276,8 +323,9 @@ function New-PpureCheckinTask {
 }
 function Migrate-PpureCheckinTask($cats) {
     # v29: 「Muse额度签到」挪到日常格和 CLIFF/WorkBuddy 签到放一起(她2026-12-31选定)。
-    # 目标: 日常格有且仅有一行 ppure-checkin、项目格没有。兼容没升v27/v28、升了v27、升了v28:
-    # 项目有就整行移过去(保留 done/id); 两边都有保留日常的删项目的; 都没有日常补新行; 只有日常不动。
+    # v47: 只在全表都没有这一行时才往日常格补; 她手动把这行移到别的格, 重启不许搬回来
+    # (以前每次启动都把项目格里的 ppure 行搬回日常, 她移动过的位置第二天就复原)。
+    # 日常和项目两边都有(重复)时保留日常的、删项目的。
     $slot0 = $cats | Where-Object { [int]$_.slot -eq 0 } | Select-Object -First 1
     $slot1 = $cats | Where-Object { [int]$_.slot -eq 1 } | Select-Object -First 1
     if (-not $slot0) { return }
@@ -287,11 +335,14 @@ function Migrate-PpureCheckinTask($cats) {
     $inProject = $null
     if ($slot1) { foreach ($tk in $slot1.tasks) { if (& $isPpure $tk) { $inProject = $tk; break } } }
     if ($inDaily) {
-        if ($inProject) { $slot1.tasks.Remove($inProject) }
+        if ($inProject) { [void]$slot1.tasks.Remove($inProject) }
         return
     }
-    $row = $inProject
-    if ($row) { $slot1.tasks.Remove($row) } else { $row = New-PpureCheckinTask }
+    if ($inProject) { return }  # 她自己移到项目格的, 尊重她的位置
+    foreach ($cat in $cats) {
+        foreach ($tk in $cat.tasks) { if (& $isPpure $tk) { return } }  # 在其他格, 同样不动
+    }
+    $row = New-PpureCheckinTask
     # 插入位置: WorkBuddy签到之后 > CLIFF签到之后 > 喝水之后 > 末尾
     $anchorIdx = -1
     foreach ($anchor in @(@('workbuddy-checkin', 'WorkBuddy签到'), @('cliff-checkin', 'CLIFF签到'))) {
@@ -315,12 +366,15 @@ function New-VitaminTask {
     return $t
 }
 function Migrate-VitaminTask($cats) {
+    # v47: 全表查存在, 她把吃维生素移到别的格, 重启不能在日常格再补一行重复的
     $slot0 = $cats | Where-Object { [int]$_.slot -eq 0 } | Select-Object -First 1
     if (-not $slot0) { return }
-    foreach ($tk in $slot0.tasks) {
-        if (([string]$tk.id) -eq 'daily-vitamin' -or ([string]$tk.title) -eq '吃维生素') {
-            $tk.note = 'D3 随餐 2 粒，维C 1 粒，吃了打勾。'
-            return
+    foreach ($cat in $cats) {
+        foreach ($tk in $cat.tasks) {
+            if (([string]$tk.id) -eq 'daily-vitamin' -or ([string]$tk.title) -eq '吃维生素') {
+                $tk.note = 'D3 随餐 2 粒，维C 1 粒，吃了打勾。'
+                return
+            }
         }
     }
     $anchorIdx = -1
@@ -347,67 +401,102 @@ function New-DefaultCats {
     [void]$cats.Add((New-IeltsCat))
     return $cats
 }
-function Save-Data {
-    $catArr = @()
-    foreach ($cat in $script:cats) {
-        $catArr += [ordered]@{
-            slot = [int]$cat.slot; title = [string]$cat.title
-            placeholder = [string]$cat.placeholder; enabled = [bool]$cat.enabled
-            tasks = @($cat.tasks)
-        }
+function Write-JsonAtomic([string]$path, [string]$json, [bool]$keepBak = $false) {
+    # v47: 先把完整内容写到 .tmp 再整份换过去。以前直接 Set-Content 覆盖,
+    # 写一半被关机/更新重启打断, data.json 就成半截坏文件, 下次启动读坏重置默认, 任务全没。
+    # keepBak 时换之前把上一份好数据留成 .bak, 读坏时能恢复。
+    $tmpPath = $path + '.tmp'
+    [IO.File]::WriteAllText($tmpPath, $json, [Text.UTF8Encoding]::new($true))
+    if ($keepBak -and (Test-Path $path)) {
+        try { Copy-Item $path ($path + '.bak') -Force } catch {}
     }
-    $out = [ordered]@{ date = $script:dataDate; categories = $catArr }
-    $out | ConvertTo-Json -Depth 6 | Set-Content -Path $dataPath -Encoding UTF8
+    Move-Item $tmpPath $path -Force
+}
+function Save-Data {
+    try {
+        $catArr = @()
+        foreach ($cat in $script:cats) {
+            $catArr += [ordered]@{
+                slot = [int]$cat.slot; title = [string]$cat.title
+                placeholder = [string]$cat.placeholder; enabled = [bool]$cat.enabled
+                tasks = @($cat.tasks)
+            }
+        }
+        $out = [ordered]@{ date = $script:dataDate; categories = $catArr }
+        Write-JsonAtomic $dataPath ($out | ConvertTo-Json -Depth 6) $true
+    } catch {
+        # 保存失败绝不能静默: 记日志, 托盘在就弹一句, 免得她以为存上了、第二天才发现没了
+        Write-ErrorLog 'Save-Data' $_
+        try {
+            if ($script:tray) { $script:tray.ShowBalloonTip(4000, 'Nyx 桌面四宫格', '刚才的改动没存上, 先别关机, 告诉 Nyx 一声', [System.Windows.Forms.ToolTipIcon]::Warning) }
+        } catch {}
+    }
+}
+function Try-ParseDataFile([string]$path) {
+    # 解析一份 data.json, 成功返回 date+cats, 坏了/结构不对返回 $null(不抛, 让调用方走恢复)
+    try {
+        $raw = Get-Content $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $raw.categories) { return $null }
+        $loaded = New-Object System.Collections.ArrayList
+        foreach ($rc in @($raw.categories)) {
+            $cat = New-CatObj ([int]$rc.slot) ([string]$rc.title) ([string]$rc.placeholder) ([bool]$rc.enabled)
+            foreach ($rt in @($rc.tasks)) {
+                if ($null -eq $rt -or -not ([string]$rt.title)) { continue }
+                $t = New-TaskObj ([string]$rt.title) ([bool]$rt.recurring) ([string]$rt.kind)
+                if ($rt.id) { $t.id = [string]$rt.id }
+                $t.done = [bool]$rt.done
+                if ($null -ne $rt.count) { $t.count = [int]$rt.count }
+                if ($rt.note) { $t.note = [string]$rt.note }
+                [void]$cat.tasks.Add($t)
+            }
+            [void]$loaded.Add($cat)
+        }
+        if ($loaded.Count -ne 4) { return $null }
+        $dateStr = TodayStr
+        if ($raw.date) { $dateStr = [string]$raw.date }
+        return [pscustomobject]@{ date = $dateStr; cats = $loaded }
+    } catch { return $null }
 }
 function Load-Data {
     $script:cats = New-DefaultCats
     $script:dataDate = TodayStr
-    if (Test-Path $dataPath) {
-        try {
-            $raw = Get-Content $dataPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($raw.date) { $script:dataDate = [string]$raw.date }
-            $loaded = New-Object System.Collections.ArrayList
-            foreach ($rc in @($raw.categories)) {
-                $cat = New-CatObj ([int]$rc.slot) ([string]$rc.title) ([string]$rc.placeholder) ([bool]$rc.enabled)
-                foreach ($rt in @($rc.tasks)) {
-                    $t = New-TaskObj ([string]$rt.title) ([bool]$rt.recurring) ([string]$rt.kind)
-                    if ($rt.id) { $t.id = [string]$rt.id }
-                    $t.done = [bool]$rt.done
-                    if ($null -ne $rt.count) { $t.count = [int]$rt.count }
-                    if ($rt.note) { $t.note = [string]$rt.note }
-                    [void]$cat.tasks.Add($t)
-                }
-                [void]$loaded.Add($cat)
-            }
-            if ($loaded.Count -eq 4) {
-                # v8: 只填仍空着的左下格; 她已命名或加过任务就不动她的数据
-                $slot2 = $loaded | Where-Object { [int]$_.slot -eq 2 } | Select-Object -First 1
-                if ($slot2 -and -not $slot2.enabled -and -not ([string]$slot2.title).Trim() -and $slot2.tasks.Count -eq 0) {
-                    $loaded[$loaded.IndexOf($slot2)] = New-FitnessCat
-                }
-                # v11: 右下格仍空着才改成雅思学习; 她已命名或加过任务就不动, 远程计划也不会写入
-                $slot3 = $loaded | Where-Object { [int]$_.slot -eq 3 } | Select-Object -First 1
-                if ($slot3 -and -not $slot3.enabled -and -not ([string]$slot3.title).Trim() -and $slot3.tasks.Count -eq 0) {
-                    $loaded[$loaded.IndexOf($slot3)] = New-IeltsCat
-                }
-                # v16: 阅读搬进右下格与雅思同格, 格名改「学习」; 清掉日常格里旧的 reading- 任务
-                $slot3b = $loaded | Where-Object { [int]$_.slot -eq 3 } | Select-Object -First 1
-                if ($slot3b -and ([string]$slot3b.title).Trim() -eq '雅思学习') { $slot3b.title = '学习' }
-                $slot0 = $loaded | Where-Object { [int]$_.slot -eq 0 } | Select-Object -First 1
-                if ($slot0) {
-                    $keep = New-Object System.Collections.ArrayList
-                    foreach ($tk in $slot0.tasks) { if (([string]$tk.id) -notlike 'reading-*') { [void]$keep.Add($tk) } }
-                    $slot0.tasks = $keep
-                }
-                $script:cats = $loaded
-                Migrate-WinterTasks $script:cats
-                Migrate-RestoreFitnessNames $script:cats
-                Migrate-CheckinTasks $script:cats
-                Migrate-PpureCheckinTask $script:cats
-                Migrate-VitaminTask $script:cats
-            }
-        } catch { $script:cats = New-DefaultCats; $script:dataDate = TodayStr }
+    $parsed = $null
+    if (Test-Path $dataPath) { $parsed = Try-ParseDataFile $dataPath }
+    if (-not $parsed -and (Test-Path ($dataPath + '.bak'))) {
+        # v47: data.json 读坏先用上一份好备份恢复, 不再直接重置默认把她加的任务全清掉
+        $parsed = Try-ParseDataFile ($dataPath + '.bak')
+        if ($parsed) { Write-ErrorLog 'Load-Data' 'data.json 读坏, 已用 data.json.bak 恢复' }
     }
+    if (-not $parsed) {
+        if (Test-Path $dataPath) {
+            # 两份都坏才用默认, 坏文件先另存一份留底, 不让启动后的 Save-All 把它无声覆盖掉
+            try { Copy-Item $dataPath ($dataPath + '.corrupt-' + (Get-Date).ToString('yyyyMMddHHmmss')) -Force } catch {}
+            Write-ErrorLog 'Load-Data' 'data.json 与 .bak 都读坏, 已另存坏文件并用默认数据'
+        }
+        return
+    }
+    $script:dataDate = $parsed.date
+    $loaded = $parsed.cats
+    # v8: 只填仍空着的左下格; 她已命名或加过任务就不动她的数据
+    $slot2 = $loaded | Where-Object { [int]$_.slot -eq 2 } | Select-Object -First 1
+    if ($slot2 -and -not $slot2.enabled -and -not ([string]$slot2.title).Trim() -and $slot2.tasks.Count -eq 0) {
+        $loaded[$loaded.IndexOf($slot2)] = New-FitnessCat
+    }
+    # v11: 右下格仍空着才改成雅思学习; 她已命名或加过任务就不动, 远程计划也不会写入
+    $slot3 = $loaded | Where-Object { [int]$_.slot -eq 3 } | Select-Object -First 1
+    if ($slot3 -and -not $slot3.enabled -and -not ([string]$slot3.title).Trim() -and $slot3.tasks.Count -eq 0) {
+        $loaded[$loaded.IndexOf($slot3)] = New-IeltsCat
+    }
+    # v16: 阅读搬进右下格与雅思同格, 格名改「学习」
+    $slot3b = $loaded | Where-Object { [int]$_.slot -eq 3 } | Select-Object -First 1
+    if ($slot3b -and ([string]$slot3b.title).Trim() -eq '雅思学习') { $slot3b.title = '学习' }
+    # v47: 不再清日常格里的 reading- 行——她把阅读行移到日常格是她的安排, 重启不能删掉
+    $script:cats = $loaded
+    Migrate-WinterTasks $script:cats
+    Migrate-RestoreFitnessNames $script:cats
+    Migrate-CheckinTasks $script:cats
+    Migrate-PpureCheckinTask $script:cats
+    Migrate-VitaminTask $script:cats
 }
 function Load-History {
     $script:history = @{}
@@ -436,7 +525,7 @@ function Save-History {
     foreach ($k in ($script:history.Keys | Sort-Object)) {
         $days[$k] = [ordered]@{ cats = @($script:history[$k]) }
     }
-    [ordered]@{ days = $days } | ConvertTo-Json -Depth 6 | Set-Content -Path $historyPath -Encoding UTF8
+    try { Write-JsonAtomic $historyPath ([ordered]@{ days = $days } | ConvertTo-Json -Depth 6) } catch { Write-ErrorLog 'Save-History' $_ }
 }
 # ---------- v41 回顾: 最近30天任务明细快照(review.json, 与 history 完成率分开存) ----------
 function Load-Review {
@@ -470,7 +559,7 @@ function Save-Review {
     foreach ($k in ($script:reviewDays.Keys | Sort-Object)) {
         $days[$k] = [ordered]@{ cats = @($script:reviewDays[$k]) }
     }
-    try { [ordered]@{ days = $days } | ConvertTo-Json -Depth 6 | Set-Content -Path $reviewPath -Encoding UTF8 } catch { Write-ErrorLog 'Save-Review' $_ }
+    try { Write-JsonAtomic $reviewPath ([ordered]@{ days = $days } | ConvertTo-Json -Depth 6) } catch { Write-ErrorLog 'Save-Review' $_ }
 }
 function Update-ReviewSnapshot([string]$dateStr = '') {
     # 把当前四格任务拍成该日明细快照(格名/英文标签/标题/完成/顺序, 喝水记 count)
@@ -596,7 +685,7 @@ function Save-Settings {
     $script:settings.left = [Math]::Round($script:window.Left)
     $script:settings.top = [Math]::Round($script:window.Top)
     $script:settings.version = 8
-    $script:settings | ConvertTo-Json | Set-Content -Path $settingsPath -Encoding UTF8
+    try { Write-JsonAtomic $settingsPath ($script:settings | ConvertTo-Json) } catch {}
 }
 
 function Download-Bytes([string]$url) {
@@ -649,8 +738,12 @@ function Try-GitHubUpdate {
     }
 }
 function Sync-RemotePlan([int]$slotNum, [string]$slotTitle, $urls, [string]$prefix, [bool]$insertAtEnd) {
-    # 拉取今日远程安排并写入指定格子。只认 date=今天的计划; 只替换指定前缀任务,
+    # 拉取今日远程安排并写入指定格子。只认 date=今天的计划; 只动指定前缀任务,
     # 她手动加的任务保留; 同 id 保留已勾状态; 拉取/校验失败静默保留本地, 不弹窗
+    # v47: 原地更新, 绝不整格重建。旧版把格子重排成「手动行一堆+远程行一堆」,
+    # 她移动过的位置每次同步(启动/每小时/跨天)都被冲回原样, 这是「移动第二天复原」的根源之一。
+    # 现在: 已有的远程行不管被她移到哪一格、哪个位置, 就地改标题/备注, 位置和打勾不动;
+    # 计划里没了的远程行删掉; 新出现的远程行才插入目标格; 手动行一根手指都不碰。
     try {
         $slot3 = $script:cats | Where-Object { [int]$_.slot -eq $slotNum } | Select-Object -First 1
         if (-not $slot3 -or -not $slot3.enabled -or ([string]$slot3.title).Trim() -ne $slotTitle) { return $false }
@@ -662,12 +755,17 @@ function Sync-RemotePlan([int]$slotNum, [string]$slotTitle, $urls, [string]$pref
         if ($null -eq $plan) { return $false }
         if ([string]$plan.date -ne (TodayStr)) {
             # 计划不是今天(未来或过期): 清掉本地已应用的该前缀任务, 免得残留;
-            # 只删该前缀, 她手动任务/其他前缀/历史打勾记录不动
-            $stale = @($slot3.tasks | Where-Object { ([string]$_.id) -like ($prefix + '-*') })
-            if ($stale.Count -lt 1) { return $false }
-            $kept = New-Object System.Collections.ArrayList
-            foreach ($t in @($slot3.tasks | Where-Object { ([string]$_.id) -notlike ($prefix + '-*') })) { [void]$kept.Add($t) }
-            $slot3.tasks = $kept
+            # 只删该前缀(全表查, 她移走的远程行也算残留), 手动任务/其他前缀/顺序不动
+            $removed = $false
+            foreach ($cat in $script:cats) {
+                $kept = New-Object System.Collections.ArrayList
+                foreach ($t in $cat.tasks) {
+                    if (([string]$t.id) -like ($prefix + '-*')) { $removed = $true }
+                    else { [void]$kept.Add($t) }
+                }
+                $cat.tasks = $kept
+            }
+            if (-not $removed) { return $false }
             Save-All
             try { if ($null -ne $frontPanel -and -not $script:showingBack) { Render-Front } } catch { Write-ErrorLog 'RemotePlan-Render' $_ }
             return $true
@@ -675,6 +773,7 @@ function Sync-RemotePlan([int]$slotNum, [string]$slotTitle, $urls, [string]$pref
         $remote = @($plan.tasks)
         if ($remote.Count -lt 1 -or $remote.Count -gt 4) { return $false }
         $clean = @()
+        $cleanById = @{}
         foreach ($rt in $remote) {
             $id = ([string]$rt.id).Trim()
             $title = ([string]$rt.title).Trim()
@@ -682,38 +781,66 @@ function Sync-RemotePlan([int]$slotNum, [string]$slotTitle, $urls, [string]$pref
             if ($id -notmatch ('^' + $prefix + '-[A-Za-z0-9-]+$')) { return $false }
             if ($title.Length -lt 1 -or $title.Length -gt 60) { return $false }
             if ($note.Length -gt 200) { $note = $note.Substring(0, 200) }
-            $clean += [pscustomobject]@{ id = $id; title = $title; note = $note }
+            $row = [pscustomobject]@{ id = $id; title = $title; note = $note }
+            $clean += $row
+            $cleanById[$id] = $row
         }
-        # 与本地远程任务完全一致就不动, 免得每小时重绘
-        $localRemote = @($slot3.tasks | Where-Object { ([string]$_.id) -like ($prefix + '-*') })
+        # 与本地远程任务一致就不动, 免得每小时重绘。按 id 对比不看顺序:
+        # 她把远程行上下移动过, 不算「不一致」, 不能因此触发重排
+        $localRemote = @()
+        foreach ($cat in $script:cats) {
+            foreach ($t in $cat.tasks) {
+                if (([string]$t.id) -like ($prefix + '-*')) { $localRemote += $t }
+            }
+        }
         $same = ($localRemote.Count -eq $clean.Count)
         if ($same) {
-            for ($i = 0; $i -lt $clean.Count; $i++) {
-                if ([string]$localRemote[$i].id -ne $clean[$i].id -or
-                    [string]$localRemote[$i].title -ne $clean[$i].title -or
-                    [string]$localRemote[$i].note -ne $clean[$i].note) { $same = $false; break }
+            foreach ($rt in $clean) {
+                $match = $null
+                foreach ($t in $localRemote) { if ([string]$t.id -eq $rt.id) { $match = $t; break } }
+                if (-not $match -or [string]$match.title -ne $rt.title -or [string]$match.note -ne $rt.note) { $same = $false; break }
             }
         }
         if ($same) { return $false }
-        $doneById = @{}
-        foreach ($t in $slot3.tasks) { $doneById[[string]$t.id] = [bool]$t.done }
-        $newTasks = New-Object System.Collections.ArrayList
-        $remoteTasks = @()
-        foreach ($rt in $clean) {
-            $task = New-TaskObj $rt.title $true 'check' $rt.note
-            $task.id = $rt.id
-            if ($doneById.ContainsKey($rt.id)) { $task.done = $doneById[$rt.id] }
-            $remoteTasks += $task
+        # 原地更新: 遍历每一格, 远程行就地改内容保位置保打勾, 计划里没了的删, 重复的只留第一份
+        $seen = @{}
+        foreach ($cat in $script:cats) {
+            $kept = New-Object System.Collections.ArrayList
+            foreach ($t in $cat.tasks) {
+                $tid = [string]$t.id
+                if ($tid -like ($prefix + '-*')) {
+                    if ($cleanById.ContainsKey($tid) -and -not $seen.ContainsKey($tid)) {
+                        $t.title = $cleanById[$tid].title
+                        $t.note = $cleanById[$tid].note
+                        $t.recurring = $true
+                        $t.kind = 'check'
+                        $seen[$tid] = $true
+                        [void]$kept.Add($t)
+                    }
+                    # 计划里没了或重复行: 不加进 kept, 等于删掉
+                } else {
+                    [void]$kept.Add($t)
+                }
+            }
+            $cat.tasks = $kept
         }
-        $manualTasks = @($slot3.tasks | Where-Object { ([string]$_.id) -notlike ($prefix + '-*') })
-        if ($insertAtEnd) {
-            foreach ($t in $manualTasks) { [void]$newTasks.Add($t) }
-            foreach ($t in $remoteTasks) { [void]$newTasks.Add($t) }
-        } else {
-            foreach ($t in $remoteTasks) { [void]$newTasks.Add($t) }
-            foreach ($t in $manualTasks) { [void]$newTasks.Add($t) }
+        # 新出现的远程行插入目标格: insertAtEnd 加到格尾, 否则插到该前缀已有行之前(没有就格头)
+        $newRows = @($clean | Where-Object { -not $seen.ContainsKey($_.id) })
+        if ($newRows.Count -gt 0) {
+            $insertIdx = $slot3.tasks.Count
+            if (-not $insertAtEnd) {
+                $insertIdx = 0
+                for ($i = 0; $i -lt $slot3.tasks.Count; $i++) {
+                    if (([string]$slot3.tasks[$i].id) -like ($prefix + '-*')) { $insertIdx = $i; break }
+                }
+            }
+            foreach ($rt in $newRows) {
+                $task = New-TaskObj $rt.title $true 'check' $rt.note
+                $task.id = $rt.id
+                $slot3.tasks.Insert($insertIdx, $task)
+                $insertIdx++
+            }
         }
-        $slot3.tasks = $newTasks
         Save-All
         try { if ($null -ne $frontPanel -and -not $script:showingBack) { Render-Front } } catch { Write-ErrorLog 'RemotePlan-Render' $_ }
         return $true
@@ -821,6 +948,33 @@ $foldCorner = $window.FindName('FoldCorner')
 Apply-PaperOpacity
 
 # ---------- 正面 ----------
+function Move-TaskStep($cat, $task, [int]$delta) {
+    # v47: 上移/下移只和「看得见的同列邻居」交换位置, 换完立刻落盘。
+    # 旧版直接和列表里相邻行交换: 日常格里左列任务的邻居常是右列签到行,
+    # 换完画面没变化, 她以为移动没生效; 体态格里邻居可能是今天不显示的行, 同理。
+    $checkinIds = @('cliff-checkin', 'workbuddy-checkin', 'ppure-checkin')
+    $taskIsCheckin = $checkinIds -contains [string]$task.id
+    $visible = @()
+    foreach ($t in $cat.tasks) {
+        if (-not (Is-TaskShownToday $cat $t)) { continue }
+        if ([int]$cat.slot -eq 0 -and (($checkinIds -contains [string]$t.id) -ne $taskIsCheckin)) { continue }
+        $visible += $t
+    }
+    $vi = -1
+    for ($i = 0; $i -lt $visible.Count; $i++) {
+        if ([object]::ReferenceEquals($visible[$i], $task)) { $vi = $i; break }
+    }
+    $target = $vi + $delta
+    if ($vi -lt 0 -or $target -lt 0 -or $target -ge $visible.Count) { return }
+    $other = $visible[$target]
+    $i1 = $cat.tasks.IndexOf($task)
+    $i2 = $cat.tasks.IndexOf($other)
+    if ($i1 -lt 0 -or $i2 -lt 0) { return }
+    $cat.tasks[$i1] = $other
+    $cat.tasks[$i2] = $task
+    Save-All
+    Render-Front
+}
 function Toggle-Task($cat, $task) {
     if ($task.kind -eq 'water') {
         $task.count = ([int]$task.count + 1) % 4
@@ -951,16 +1105,10 @@ function New-TaskRow($cat, $task, [double]$titleMaxWidth = 340) {
     $miEdit.Add_Click({ param($s,$e) $script:editingTask = $s.Tag.task; Render-Front })
     [void]$menu.Items.Add($miEdit)
     $miUp = [Windows.Controls.MenuItem]::new(); $miUp.Header = '上移'; $miUp.Tag = $pair
-    $miUp.Add_Click({ param($s,$e)
-        $list = $s.Tag.cat.tasks; $idx = $list.IndexOf($s.Tag.task)
-        if ($idx -gt 0) { $list.RemoveAt($idx); $list.Insert($idx - 1, $s.Tag.task); Save-All; Render-Front }
-    })
+    $miUp.Add_Click({ param($s,$e) Move-TaskStep $s.Tag.cat $s.Tag.task -1 })
     [void]$menu.Items.Add($miUp)
     $miDown = [Windows.Controls.MenuItem]::new(); $miDown.Header = '下移'; $miDown.Tag = $pair
-    $miDown.Add_Click({ param($s,$e)
-        $list = $s.Tag.cat.tasks; $idx = $list.IndexOf($s.Tag.task)
-        if ($idx -ge 0 -and $idx -lt $list.Count - 1) { $list.RemoveAt($idx); $list.Insert($idx + 1, $s.Tag.task); Save-All; Render-Front }
-    })
+    $miDown.Add_Click({ param($s,$e) Move-TaskStep $s.Tag.cat $s.Tag.task 1 })
     [void]$menu.Items.Add($miDown)
     $miMove = [Windows.Controls.MenuItem]::new(); $miMove.Header = '移到其他格'
     foreach ($dest in $script:cats) {
@@ -1081,12 +1229,11 @@ function New-Cell($cat) {
             if ($checkinIds -contains [string]$task.id) { continue }
             [void]$leftStack.Children.Add((New-TaskRow $cat $task 150))
         }
-        foreach ($cid in $checkinIds) {
-            foreach ($task in $cat.tasks) {
-                if ([string]$task.id -ne $cid) { continue }
-                if (-not (Is-TaskShownToday $cat $task)) { continue }
-                [void]$rightStack.Children.Add((New-TaskRow $cat $task 150))
-            }
+        # v47: 右列按她排的顺序渲染(旧版固定 CLIFF/WorkBuddy/Muse 顺序, 她移动签到行第二天就复原)
+        foreach ($task in $cat.tasks) {
+            if (-not ($checkinIds -contains [string]$task.id)) { continue }
+            if (-not (Is-TaskShownToday $cat $task)) { continue }
+            [void]$rightStack.Children.Add((New-TaskRow $cat $task 150))
         }
         $taskHost = $leftStack
     } else {
@@ -1157,7 +1304,7 @@ function Render-Front {
         $sc = Get-CatScore $cat
         $totalPlanned += [int]$sc.planned; $totalScore += [double]$sc.score
     }
-    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v46" 11.5 $script:cInk2 $false
+    $countTb = New-Text "共 $totalPlanned 项 · 已完成 $(Format-Score $totalScore) · v47" 11.5 $script:cInk2 $false
     $countTb.HorizontalAlignment = 'Right'; $countTb.VerticalAlignment = 'Bottom'
     $countTb.Margin = [Windows.Thickness]::new(0,0,0,6)
     [void]$head.Children.Add($countTb)
@@ -2614,6 +2761,7 @@ function Toggle-Tray {
 function Exit-App {
     $script:reallyExit = $true
     if ($script:tray) { $script:tray.Visible = $false; $script:tray.Dispose() }
+    try { Save-All } catch {}  # v47: 退出前把任务再落盘一次, 添加/移动不靠下次保存
     Save-Settings; $window.Close()
     [Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
 }
@@ -2673,7 +2821,7 @@ $miAuto.Add_Click({
         $st = @{}
         if (Test-Path $settingsPath) { $st = Get-Content $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json }
         $st | Add-Member -NotePropertyName autoStartOff -NotePropertyValue $script:autoStartOff -Force
-        $st | ConvertTo-Json -Depth 5 | Set-Content -Path $settingsPath -Encoding UTF8
+        Write-JsonAtomic $settingsPath ($st | ConvertTo-Json -Depth 5)
     } catch {}
     try { $script:tray.ShowBalloonTip(3000, 'Nyx 桌面四宫格', $(if ($now) { '已开: 以后开机自动出现' } else { '已关: 开机不再自动出现' }), [System.Windows.Forms.ToolTipIcon]::Info) } catch {}
 })
